@@ -277,7 +277,7 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Expire => {
-            let mut s = Store::open(&cfg, Mode::Admin)?;
+            let mut s = Store::open(&cfg, Mode::EnterpriseAdmin)?;
             s.expire(model::now())?;
             if s.enterprise_needed()? {
                 enterprise_store::EnterpriseStore::open(&s.config)?.expire(model::now())?;
@@ -297,7 +297,7 @@ async fn run(cli: Cli) -> Result<()> {
                 enterprise_auth::valid_uuid(&event_id),
                 "invalid Enterprise event ID"
             );
-            let store = Store::open(&cfg, Mode::Admin)?;
+            let store = Store::open(&cfg, Mode::EnterpriseAdmin)?;
             ensure!(store.enterprise_needed()?, "no Enterprise event available");
             enterprise_store::EnterpriseStore::open(&store.config)?.export(
                 &event_id,

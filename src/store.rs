@@ -160,6 +160,7 @@ PRAGMA user_version=1;
 pub enum Mode {
     Serve,
     Admin,
+    EnterpriseAdmin,
     ReadOnly,
     Apply,
 }
@@ -278,6 +279,9 @@ impl Store {
             1 | ENTERPRISE_UPLOAD_SCHEMA if mode == Mode::Serve => bail!(
                 "inbox schema v{version} needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
             ),
+            ENTERPRISE_UPLOAD_SCHEMA if mode == Mode::EnterpriseAdmin => bail!(
+                "inbox schema v2 needs an offline upgrade for Enterprise maintenance; back up with `backup`, then review `plan` and run `apply --approve`"
+            ),
             1 | ENTERPRISE_UPLOAD_SCHEMA => {}
             0 if mode == Mode::Apply => {}
             _ => bail!("unsupported inbox schema"),
@@ -332,8 +336,12 @@ impl Store {
                         "cannot migrate Enterprise uploads; preserve the original backup",
                     )?;
                 }
-                enterprise_identity::migrate(&tx, version == ENTERPRISE_UPLOAD_SCHEMA)
-                    .context("cannot migrate Enterprise identity; preserve the original backup")?;
+                enterprise_identity::migrate(
+                    &tx,
+                    version == ENTERPRISE_UPLOAD_SCHEMA,
+                    &input.data_dir,
+                )
+                .context("cannot migrate Enterprise identity; preserve the original backup")?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             if mode == Mode::Apply {

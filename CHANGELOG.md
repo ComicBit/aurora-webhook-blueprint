@@ -8,6 +8,8 @@
 - Schema v3 permanently binds Enterprise inboxes to a trust tuple, profile,
   organization and receiver independently of active pins. Back up before
   upgrading; changes between trust profiles require separate inboxes.
+- Schema v2 expiry and Enterprise export require the offline upgrade; an
+  existing legacy media directory blocks rebinding if tenant identity is lost.
 
 ## 0.3.0 — Enterprise Company Sync local preview
 

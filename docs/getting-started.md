@@ -350,15 +350,19 @@ atomically under the owner lock. Existing receipts, deadlines and destination
 history remain. The usual `needs_review` rule still applies to deliveries that
 were running at shutdown. If migration fails, do not delete or relabel the
 database; stop, preserve the original backup, and inspect the error.
+The unreleased receiver refuses `expire` and `enterprise-export` against
+schema v2 until this upgrade; `backup` still works on schema v2.
+
 For rollback, restore the untouched pre-upgrade database, approved config,
 and matching media tree offline before launching the old binary. Reconcile
 any newer deliveries and receipts before re-enabling senders or workers.
 
 Schema v3 retains an Enterprise inbox's trust profile and tenant identity
 even while its intake is disabled. The upgrade keeps the last approved local
-identity or, when it is disabled, recovers a single retained tenant. If
-legacy state cannot identify that tenant, leave the old inbox disabled and
-use a separate inbox for intake. Do not promote a local inbox or its backup
+identity or, when it is disabled, recovers a single retained tenant. If an
+Enterprise media directory (even empty) or replay state shows prior use but
+the tenant cannot be recovered, keep the old inbox disabled and use a
+separate inbox for intake. Do not promote a local inbox or its backup
 to Operations.
 
 ## Try Enterprise Company Sync with synthetic data

@@ -2,6 +2,7 @@ use crate::{config::Config, enterprise_auth::TrustProfile};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use std::path::Path;
 
 const UNRECOVERABLE_LOCAL: &str = "unrecoverable legacy local identity";
 const MIGRATION: &str = include_str!("../migrations/003-enterprise-identity.sql");
@@ -53,7 +54,7 @@ fn persist(db: &Connection, binding: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn migrate(db: &Connection, from_v2: bool) -> Result<()> {
+pub(crate) fn migrate(db: &Connection, from_v2: bool, data_dir: &Path) -> Result<()> {
     db.execute_batch(MIGRATION)?;
     if !from_v2 {
         return Ok(());
@@ -78,7 +79,7 @@ pub(crate) fn migrate(db: &Connection, from_v2: bool) -> Result<()> {
         return persist(db, &serde_json::to_string(&identity)?);
     }
     // Disabled legacy inboxes have no active pins. A single retained tenant is
-    // recoverable; mixed tenants or replay-only state cannot establish identity.
+    // recoverable; replay state or a media directory only proves prior use.
     let mut statement =
         db.prepare("SELECT DISTINCT org_id,receiver_id FROM enterprise_sessions LIMIT 2")?;
     let mut tenants = statement.query([])?;
@@ -95,6 +96,7 @@ pub(crate) fn migrate(db: &Connection, from_v2: bool) -> Result<()> {
         .query_row("SELECT 1 FROM enterprise_replay LIMIT 1", [], |_| Ok(()))
         .optional()?
         .is_none()
+        && !media_exists(data_dir)?
     {
         return Ok(());
     }
@@ -115,17 +117,19 @@ pub(crate) fn bind_for_apply(db: &Connection, config: &Config, fresh: bool) -> R
             fresh,
             "Operations Enterprise requires a fresh separate inbox"
         );
-        match std::fs::symlink_metadata(
-            config
-                .data_dir
-                .join(crate::enterprise_store::MEDIA_DIRECTORY),
-        ) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(_) => bail!("Operations Enterprise cannot adopt an existing media directory"),
-            Err(err) => return Err(err).context("cannot inspect Enterprise media directory"),
+        if media_exists(&config.data_dir)? {
+            bail!("Operations Enterprise cannot adopt an existing media directory");
         }
     }
     persist(db, &expected)
+}
+
+fn media_exists(data_dir: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(data_dir.join(crate::enterprise_store::MEDIA_DIRECTORY)) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) => Ok(true),
+        Err(err) => Err(err).context("cannot inspect Enterprise media directory"),
+    }
 }
 
 fn matches_binding(binding: &str, expected: &str) -> Result<()> {
