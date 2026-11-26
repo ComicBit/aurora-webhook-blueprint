@@ -10,6 +10,8 @@
   upgrading; changes between trust profiles require separate inboxes.
 - Schema v2 expiry and Enterprise export require the offline upgrade; an
   existing legacy media directory blocks rebinding if tenant identity is lost.
+- Reject duplicate Ed25519 public key material under different key IDs; a
+  rotation must pin distinct keys.
 
 ## 0.3.0 — Enterprise Company Sync local preview
 

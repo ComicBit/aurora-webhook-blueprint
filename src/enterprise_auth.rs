@@ -9,6 +9,7 @@ use std::{borrow::Cow, collections::BTreeMap, fmt, marker::PhantomData};
 pub(crate) const CHUNK_SIZE: usize = 1 << 20;
 pub(crate) const MANIFEST_LIMIT: usize = 1 << 20;
 const TOKEN_LIMIT: usize = 8 << 10;
+const MAX_PINS: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TrustProfile {
@@ -124,14 +125,25 @@ impl EnterpriseConfig {
             "invalid Enterprise upload or retention duration"
         );
         ensure!(
-            (1..=32).contains(&self.public_keys.len()),
-            "Enterprise requires 1 to 32 pinned keys"
+            (1..=MAX_PINS).contains(&self.public_keys.len()),
+            "Enterprise requires 1 to {MAX_PINS} pinned keys"
         );
-        Ok(self.public_keys.iter().map(|(id, encoded)| {
-            ensure!(valid_name(id), "invalid Enterprise key ID");
-            let key = decode_fixed(encoded).ok_or_else(|| anyhow!("invalid Enterprise key pin"))?;
-            Ok((id.as_str(), key))
-        }))
+        let mut decoded = [[0; 32]; MAX_PINS];
+        Ok(self
+            .public_keys
+            .iter()
+            .enumerate()
+            .map(move |(i, (id, encoded))| {
+                ensure!(valid_name(id), "invalid Enterprise key ID");
+                let key =
+                    decode_fixed(encoded).ok_or_else(|| anyhow!("invalid Enterprise key pin"))?;
+                ensure!(
+                    !decoded[..i].contains(&key),
+                    "Enterprise public key is pinned under multiple key IDs"
+                );
+                decoded[i] = key;
+                Ok((id.as_str(), key))
+            }))
     }
 }
 
@@ -724,6 +736,36 @@ mod tests {
                 .verify(&authorization(token), at)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn rejects_aliased_retiring_key_and_preserves_distinct_key_overlap() {
+        let mut config: EnterpriseConfig = serde_json::from_value(config_json()).unwrap();
+        let vectors: Value = serde_json::from_str(VECTORS_JSON).unwrap();
+        let at = vectors["at"].as_i64().unwrap();
+        let old = authorization(vectors["upload"].as_str().unwrap());
+        let next = authorization(vectors["rotated_upload"].as_str().unwrap());
+
+        let overlap = Verifier::new(TrustProfile::Local, &config).unwrap();
+        assert!(overlap.verify(&old, at).is_some());
+        assert!(overlap.verify(&next, at).is_some());
+
+        let old_pin = config.public_keys["fixture-ed25519"].clone();
+        config.public_keys.insert("old-alias".into(), old_pin);
+        assert!(
+            config
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("pinned under multiple key IDs")
+        );
+        assert!(Verifier::new(TrustProfile::Local, &config).is_err());
+
+        config.public_keys.remove("old-alias");
+        config.public_keys.remove("fixture-ed25519");
+        let retired = Verifier::new(TrustProfile::Local, &config).unwrap();
+        assert!(retired.verify(&old, at).is_none());
+        assert!(retired.verify(&next, at).is_some());
     }
 
     #[test]

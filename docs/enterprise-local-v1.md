@@ -112,8 +112,10 @@ higher revision.
 Use a separate disposable private data directory and loopback or private
 HTTPS. Set `enterprise_local_v1` explicitly. Public keys are configured
 offline, never fetched from the request. Verify the SHA-256 fingerprints of
-the decoded raw keys out of band. To rotate, apply both pins, allow at least
-330 seconds after the last old-key issuance to drain, then remove that key.
+the decoded raw keys out of band. Each key ID must pin distinct raw key
+bytes; do not retain an alias of a retired key. To rotate, apply both
+distinct pins, allow at least 330 seconds after the last old-key issuance
+to drain, then remove the old pin.
 Remove a compromised pin immediately. Never put an issuer signing key on an
 actual receiver. The fixture key is public test material, not real data trust.
 
