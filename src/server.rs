@@ -217,9 +217,10 @@ async fn worker(db: Database, limit: usize, cancel: CancellationToken) -> Result
 
 pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     let enterprise_intake = config
-        .enterprise_local_v1
-        .as_ref()
-        .map(|cfg| Verifier::new(cfg).map(|verifier| (verifier, cfg.max_concurrent_requests)))
+        .enterprise()
+        .map(|(profile, cfg)| {
+            Verifier::new(profile, cfg).map(|verifier| (verifier, cfg.max_concurrent_requests))
+        })
         .transpose()?;
     let (tx, mut rx) = mpsc::channel(32);
     let (ready_tx, ready_rx) = oneshot::channel();
@@ -287,7 +288,8 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     };
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let (app, enterprise) = if let Some(store) = enterprise_store {
-        let (routes, background) = enterprise_http::start(store, enterprise_intake);
+        let (routes, background) =
+            enterprise_http::start(store, enterprise_intake, Default::default());
         (app.merge(routes), Some(background))
     } else {
         (app, None)

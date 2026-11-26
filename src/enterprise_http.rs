@@ -24,6 +24,27 @@ use tokio::{
 const BODY_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(1);
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Clock {
+    #[cfg(test)]
+    fixed: Option<i64>,
+}
+
+impl Clock {
+    #[cfg(test)]
+    pub(crate) fn fixed(at: i64) -> Self {
+        Self { fixed: Some(at) }
+    }
+
+    fn now(self) -> i64 {
+        #[cfg(test)]
+        if let Some(at) = self.fixed {
+            return at;
+        }
+        model::now()
+    }
+}
+
 struct Job {
     request: Request,
     proof: crate::enterprise_auth::Proof,
@@ -36,6 +57,7 @@ struct App {
     tx: mpsc::SyncSender<Job>,
     verifier: Arc<Verifier>,
     permits: Arc<Semaphore>,
+    clock: Clock,
 }
 
 pub(crate) struct Background {
@@ -54,6 +76,7 @@ impl Background {
 pub(crate) fn start(
     mut store: EnterpriseStore,
     intake: Option<(Verifier, usize)>,
+    clock: Clock,
 ) -> (Router, Background) {
     let (tx, rx) = mpsc::sync_channel::<Job>(intake.as_ref().map_or(1, |(_, slots)| *slots));
     let task = tokio::task::spawn_blocking(move || {
@@ -61,7 +84,7 @@ pub(crate) fn start(
         let mut cleanup_failed = false;
         loop {
             if Instant::now() >= maintenance {
-                let failed = store.expire(model::now()).is_err();
+                let failed = store.expire(clock.now()).is_err();
                 if failed && !cleanup_failed {
                     eprintln!("Enterprise retention cleanup unavailable; will retry");
                 } else if !failed && cleanup_failed {
@@ -74,7 +97,7 @@ pub(crate) fn start(
                 Ok(job) => {
                     let _ = job
                         .reply
-                        .send(store.execute(job.request, job.proof, model::now()));
+                        .send(store.execute(job.request, job.proof, clock.now()));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -94,6 +117,7 @@ pub(crate) fn start(
                 tx: tx.clone(),
                 verifier: Arc::new(verifier),
                 permits: Arc::new(Semaphore::new(slots)),
+                clock,
             })
     });
     (router, Background { tx, task })
@@ -191,7 +215,7 @@ async fn handle(app: App, op: Operation<'_>, request: HttpRequest<Body>) -> Resp
     let headers = &parts.headers;
     let unauthorized = || error(StatusCode::UNAUTHORIZED, "unauthorized");
     let invalid_path = || error(StatusCode::BAD_REQUEST, "invalid_path");
-    let Some(proof) = app.verifier.verify(headers, model::now()) else {
+    let Some(proof) = app.verifier.verify(headers, app.clock.now()) else {
         return unauthorized();
     };
     let check = matches!(op, Operation::Check);
@@ -251,7 +275,7 @@ async fn handle(app: App, op: Operation<'_>, request: HttpRequest<Body>) -> Resp
         Ok(Err(_)) => return over_limit(),
         Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "body_timeout"),
     };
-    if proof.exp <= model::now() {
+    if proof.exp <= app.clock.now() {
         return unauthorized();
     }
     let wrong_hash = || error(StatusCode::UNPROCESSABLE_ENTITY, "hash_mismatch");

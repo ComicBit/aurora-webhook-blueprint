@@ -1,7 +1,10 @@
 mod config;
 mod dispatch;
 mod enterprise_auth;
+#[cfg(test)]
+mod enterprise_conformance;
 mod enterprise_http;
+mod enterprise_identity;
 mod enterprise_store;
 mod env_file;
 mod exports;

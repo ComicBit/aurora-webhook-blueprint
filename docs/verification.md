@@ -4,6 +4,21 @@ Evidence is version-specific. A configured workflow, local preflight or process
 double does not establish a passing hosted build, actual model behavior or
 device delivery.
 
+## Unreleased Operations trust conformance
+
+`cargo test --locked` passed 61 tests on macOS arm64; Rustfmt and strict
+Clippy also passed. The actual Axum receiver routes processed all 58 public
+Operations review vectors with a fixed clock and disposable SQLite inboxes.
+Additional checks cover signed duplicate JOSE header and claim fields,
+path and manifest ID binding, required scopes, pin overlap and retirement
+with retained replay state, and trust reassignment refusal after disable or
+backup restore. A separate CLI test verifies that normal binaries reject both
+Operations environments before creating an inbox.
+
+This is source-only synthetic conformance. No live Operations pins, issuer
+runtime, native client, private-network staging run or namespace approval
+is covered.
+
 ## Rust 0.3.0 Enterprise local v1 preview
 
 On macOS arm64 with Rust/Cargo 1.98.1, `cargo test --locked` passed all

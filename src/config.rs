@@ -1,3 +1,4 @@
+use crate::enterprise_auth::{EnterpriseConfig, TrustProfile};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,7 +26,9 @@ pub struct Config {
     #[serde(skip_serializing_if = "is_true")]
     pub consumer_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub enterprise_local_v1: Option<crate::enterprise_auth::EnterpriseConfig>,
+    pub enterprise_local_v1: Option<EnterpriseConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enterprise_operations_v1: Option<OperationsConfig>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -45,12 +48,36 @@ impl Default for Config {
             destinations: vec![],
             consumer_enabled: true,
             enterprise_local_v1: None,
+            enterprise_operations_v1: None,
         }
     }
 }
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OperationsConfig {
+    pub(crate) environment: OperationsEnvironment,
+    pub(crate) settings: EnterpriseConfig,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OperationsEnvironment {
+    Staging,
+    Production,
+}
+
+impl OperationsEnvironment {
+    fn profile(self) -> TrustProfile {
+        match self {
+            Self::Staging => TrustProfile::Staging,
+            Self::Production => TrustProfile::Production,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -245,6 +272,17 @@ impl Config {
         config.validate()?;
         Ok(config)
     }
+
+    pub(crate) fn enterprise(&self) -> Option<(TrustProfile, &EnterpriseConfig)> {
+        match (&self.enterprise_local_v1, &self.enterprise_operations_v1) {
+            (Some(settings), None) => Some((TrustProfile::Local, settings)),
+            (None, Some(operations)) => {
+                Some((operations.environment.profile(), &operations.settings))
+            }
+            _ => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema_version == 1, "unsupported configuration schema");
         ensure!(
@@ -253,11 +291,17 @@ impl Config {
         );
         ensure!(self.data_dir.is_absolute(), "data_dir must be absolute");
         ensure!(
-            self.consumer_enabled || self.enterprise_local_v1.is_some(),
+            self.enterprise_local_v1.is_none() || self.enterprise_operations_v1.is_none(),
+            "only one Enterprise trust profile may be configured"
+        );
+        let enterprise = self.enterprise();
+        ensure!(
+            self.consumer_enabled || enterprise.is_some(),
             "at least one webhook intake must be enabled"
         );
-        if let Some(enterprise) = &self.enterprise_local_v1 {
-            enterprise.validate()?;
+        if let Some((profile, settings)) = enterprise {
+            profile.require_enabled()?;
+            settings.validate()?;
         }
         ensure!(
             (1..=315360000).contains(&self.retention_seconds),

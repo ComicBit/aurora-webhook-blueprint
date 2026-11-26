@@ -24,7 +24,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MEDIA_DIRECTORY: &str = "enterprise-media";
+pub(crate) const MEDIA_DIRECTORY: &str = "enterprise-media";
 const RECORD_CHARGE: u64 = 4096; // Receipt, indexes, and at most one session row.
 const REPLAY_CHARGE: u64 = 1024; // Bounded replay row/index plus write headroom.
 const EXPIRY_PAYLOAD_BATCH: i64 = 8; // At most eight 1 MiB manifests erased per tick.
@@ -254,7 +254,9 @@ impl EnterpriseStore {
             journal.eq_ignore_ascii_case("wal") && sync == 2 && foreign_keys == 1,
             "durable enterprise database settings unavailable"
         );
-        let settings = config.enterprise_local_v1.clone();
+        config.validate()?;
+        crate::enterprise_identity::validate_bound(&db, config)?;
+        let settings = config.enterprise().map(|(_, settings)| settings.clone());
         let media = match fs::openat(&data, MEDIA_DIRECTORY, DIRECTORY_FLAGS, Mode::empty()) {
             Ok(fd) => Some(fd),
             Err(Errno::NOENT) if settings.is_none() => None,
@@ -1140,7 +1142,8 @@ mod tests {
                 metadata_retention_seconds: 300,
                 public_keys: [("fixture".into(), URL_SAFE_NO_PAD.encode(key.public_key()))].into(),
             };
-            let verifier = Verifier::new(&settings).unwrap();
+            let verifier =
+                Verifier::new(crate::enterprise_auth::TrustProfile::Local, &settings).unwrap();
             config.enterprise_local_v1 = Some(settings);
             let owner = Store::open(&config, StoreMode::Apply).unwrap();
             Self {

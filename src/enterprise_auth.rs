@@ -9,9 +9,44 @@ use std::{borrow::Cow, collections::BTreeMap, fmt, marker::PhantomData};
 pub(crate) const CHUNK_SIZE: usize = 1 << 20;
 pub(crate) const MANIFEST_LIMIT: usize = 1 << 20;
 const TOKEN_LIMIT: usize = 8 << 10;
-const ISSUER: &str = "https://issuer.example.test/aurora";
-const AUDIENCE: &str = "aurora-company-sync-local";
-const TOKEN_TYPE: &str = "aurora-upload-local+jwt";
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TrustProfile {
+    Local,
+    Staging,
+    Production,
+}
+
+impl TrustProfile {
+    pub(crate) const fn tuple(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Local => (
+                "aurora-upload-local+jwt",
+                "https://issuer.example.test/aurora",
+                "aurora-company-sync-local",
+            ),
+            Self::Staging => (
+                "aurora-upload+jwt",
+                "https://hub-stage.auroraisyours.com/api/business/v1",
+                "aurora-company-sync-staging",
+            ),
+            Self::Production => (
+                "aurora-upload+jwt",
+                "https://hub.auroraisyours.com/api/business/v1",
+                "aurora-company-sync-production",
+            ),
+        }
+    }
+
+    pub(crate) fn require_enabled(self) -> Result<()> {
+        ensure!(
+            self == Self::Local || cfg!(test),
+            "Operations Enterprise trust profiles are disabled in this receiver build"
+        );
+        Ok(())
+    }
+}
+
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,10 +197,15 @@ pub(crate) struct Verifier {
     org_id: String,
     receiver_id: String,
     keys: BTreeMap<String, [u8; 32]>,
+    token_type: &'static str,
+    issuer: &'static str,
+    audience: &'static str,
 }
 
 impl Verifier {
-    pub(crate) fn new(config: &EnterpriseConfig) -> Result<Self> {
+    pub(crate) fn new(profile: TrustProfile, config: &EnterpriseConfig) -> Result<Self> {
+        profile.require_enabled()?;
+        let (token_type, issuer, audience) = profile.tuple();
         let keys = config
             .pins()?
             .map(|pin| pin.map(|(id, key)| (id.to_owned(), key)))
@@ -174,6 +214,9 @@ impl Verifier {
             org_id: config.org_id.clone(),
             receiver_id: config.receiver_id.clone(),
             keys,
+            token_type,
+            issuer,
+            audience,
         })
     }
 
@@ -198,7 +241,7 @@ impl Verifier {
         let protected = decode(protected, &mut scratch)?;
         let Object(protected): Object<ProtectedHeader<'_>> =
             serde_json::from_slice(protected).ok()?;
-        if protected.alg != "EdDSA" || protected.typ != TOKEN_TYPE {
+        if protected.alg != "EdDSA" || protected.typ != self.token_type {
             return None;
         }
         let key = self.keys.get(protected.kid.as_ref())?;
@@ -210,8 +253,8 @@ impl Verifier {
         let payload = decode(payload, &mut scratch)?;
         let Object(claims): Object<Claims<'_>> = serde_json::from_slice(payload).ok()?;
         if claims.v != 1
-            || claims.iss != ISSUER
-            || claims.aud != AUDIENCE
+            || claims.iss != self.issuer
+            || claims.aud != self.audience
             || claims.org_id != self.org_id
             || claims.receiver_id != self.receiver_id
             || !valid_uuid(&claims.user_id)
@@ -601,7 +644,7 @@ mod tests {
     #[test]
     fn verifies_openssl_proofs_and_binds_expiry_but_not_pin_or_scope_order() {
         let config = serde_json::from_value(config_json()).unwrap();
-        let verifier = Verifier::new(&config).unwrap();
+        let verifier = Verifier::new(TrustProfile::Local, &config).unwrap();
         let vectors: Value = serde_json::from_str(VECTORS_JSON).unwrap();
         let at = vectors["at"].as_i64().unwrap();
         let verify =
@@ -635,7 +678,7 @@ mod tests {
     #[test]
     fn rejects_signed_invalid_claims_unpinned_keys_and_ambiguous_authorization() {
         let mut config: EnterpriseConfig = serde_json::from_value(config_json()).unwrap();
-        let verifier = Verifier::new(&config).unwrap();
+        let verifier = Verifier::new(TrustProfile::Local, &config).unwrap();
         let vectors: Value = serde_json::from_str(VECTORS_JSON).unwrap();
         let at = vectors["at"].as_i64().unwrap();
         for name in [
@@ -669,14 +712,14 @@ mod tests {
         config.public_keys.remove("fixture-rotation");
         let rotated = authorization(vectors["rotated_upload"].as_str().unwrap());
         assert!(
-            Verifier::new(&config)
+            Verifier::new(TrustProfile::Local, &config)
                 .unwrap()
                 .verify(&rotated, at)
                 .is_none()
         );
         config.receiver_id = "another-receiver".into();
         assert!(
-            Verifier::new(&config)
+            Verifier::new(TrustProfile::Local, &config)
                 .unwrap()
                 .verify(&authorization(token), at)
                 .is_none()

@@ -1,5 +1,6 @@
 use crate::{
     config::{Config, Destination},
+    enterprise_identity,
     model::*,
     security,
 };
@@ -16,7 +17,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+const ENTERPRISE_UPLOAD_SCHEMA: i64 = 2;
 const ENTERPRISE_MIGRATION: &str = include_str!("../migrations/002-enterprise.sql");
 const MAX_ATTEMPTS: i64 = 10;
 const MAX_PLANS: i64 = 100;
@@ -269,14 +271,14 @@ impl Store {
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
         match version {
             SCHEMA_VERSION => {
-                connection
-                    .prepare("SELECT 1 FROM enterprise_receipts LIMIT 0")
-                    .context("unsupported Enterprise inbox schema")?;
+                if mode != Mode::Apply {
+                    enterprise_identity::validate_bound(&connection, input)?;
+                }
             }
-            1 if mode == Mode::Serve => bail!(
-                "inbox schema v1 needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
+            1 | ENTERPRISE_UPLOAD_SCHEMA if mode == Mode::Serve => bail!(
+                "inbox schema v{version} needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
             ),
-            1 => {}
+            1 | ENTERPRISE_UPLOAD_SCHEMA => {}
             0 if mode == Mode::Apply => {}
             _ => bail!("unsupported inbox schema"),
         }
@@ -324,12 +326,18 @@ impl Store {
                 tx.execute_batch(SCHEMA)?;
                 tx.execute("INSERT INTO metadata VALUES('receiver_id',?1)", [id()])?;
             }
-            if version < SCHEMA_VERSION && mode == Mode::Apply {
-                tx.execute_batch(ENTERPRISE_MIGRATION)
-                    .context("cannot migrate inbox to schema v2; preserve the original backup")?;
+            if mode == Mode::Apply && version < SCHEMA_VERSION {
+                if version < ENTERPRISE_UPLOAD_SCHEMA {
+                    tx.execute_batch(ENTERPRISE_MIGRATION).context(
+                        "cannot migrate Enterprise uploads; preserve the original backup",
+                    )?;
+                }
+                enterprise_identity::migrate(&tx, version == ENTERPRISE_UPLOAD_SCHEMA)
+                    .context("cannot migrate Enterprise identity; preserve the original backup")?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             if mode == Mode::Apply {
+                enterprise_identity::bind_for_apply(&tx, input, version == 0)?;
                 let digest = input.digest()?;
                 tx.execute("INSERT OR IGNORE INTO configurations(digest,snapshot,approved_at) VALUES(?1,?2,?3)",params![digest,serde_json::to_string(input)?,now()])?;
                 tx.execute("INSERT INTO metadata(key,value) VALUES('active_config',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[digest])?;
@@ -351,6 +359,9 @@ impl Store {
             config.digest()? == active_digest && config.data_dir == input.data_dir,
             "approved configuration integrity failure"
         );
+        if version == SCHEMA_VERSION || mode == Mode::Apply {
+            enterprise_identity::validate_bound(&connection, &config)?;
+        }
         if mode == Mode::Serve {
             ensure!(
                 input.digest()? == active_digest,
@@ -380,7 +391,7 @@ impl Store {
         if version < SCHEMA_VERSION {
             return Ok(false);
         }
-        if self.config.enterprise_local_v1.is_some() {
+        if self.config.enterprise().is_some() {
             return Ok(true);
         }
         Ok(self.connection.query_row(
@@ -1975,7 +1986,7 @@ mod tests {
         let store = inbox.open();
         store
             .connection
-            .pragma_update(None, "user_version", 3)
+            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
         drop(store);
         assert!(Store::open(&inbox.config, Mode::Admin).is_err());

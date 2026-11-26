@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Operations trust source conformance
+
+- Added fixed-clock receiver conformance for the proposed Operations
+  staging and production trust tuples. Neither profile can be enabled in
+  the receiver binary. The public review pins are for tests only.
+- Schema v3 permanently binds Enterprise inboxes to a trust tuple, profile,
+  organization and receiver independently of active pins. Back up before
+  upgrading; changes between trust profiles require separate inboxes.
+
 ## 0.3.0 — Enterprise Company Sync local preview
 
 - Added an opt-in, loopback/private-ingress Enterprise v1 namespace with

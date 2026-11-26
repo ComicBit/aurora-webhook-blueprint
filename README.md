@@ -124,6 +124,9 @@ destinations automatically. The local signer and examples are synthetic:
 and native clients have a frozen, staging-verified contract. Tagged v0.2.1
 binaries do not contain this adapter. [Back up and upgrade schema v1 offline](docs/getting-started.md#upgrade-a-rust-schema-v1-inbox).
 
+Unreleased source tests the proposed Operations trust profiles, but normal
+builds reject them. No staging or production profile has been admitted.
+
 ## How it works
 
 1. **Choose the content in Aurora:** transcript, summary and action items, or

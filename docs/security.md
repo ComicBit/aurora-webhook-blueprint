@@ -224,15 +224,18 @@ file replacement, private permissions and absolute config paths must be
 reviewed offline. Never run two receivers against a restored clone with
 active destinations.
 
-Back up before applying the schema v1 → v2 upgrade; see the
+Back up before applying a schema upgrade; see the
 [offline upgrade steps](getting-started.md#upgrade-a-rust-schema-v1-inbox).
-For a v2 inbox with Enterprise media, `backup` verifies the SQLite snapshot
+For an inbox with Enterprise media, `backup` verifies the SQLite snapshot
 but does **not** copy audio. With the receiver and other admin commands
 stopped, include the entire private `enterprise-media` tree (if present) and
 the approved config in the same backup set. Preserve permissions and names,
 encrypt the backup, and restore the matching SQLite/media pair offline.
 Restoring old SQLite alone can lose newer upload/deduplication state and cannot
 restore missing audio. Test recovery with disposable data before trusting it.
+Schema v3 backups preserve their bound trust profile, organization and
+receiver. Restore only within that identity, and apply the latest authorized
+pin revision offline before serving; a backup can carry previously retired pins.
 
 For Go 0.1.0 migration, keep an untouched stopped bbolt backup. Use the
 read-only exporter and explicit `import-go --approve` procedure in

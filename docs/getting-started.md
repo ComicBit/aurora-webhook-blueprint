@@ -329,9 +329,9 @@ selection and obtain consent before approval, not after delivery.
 
 ## Upgrade a Rust schema v1 inbox
 
-The current source uses SQLite schema v2. Consumer app clients keep the same
-route, signing keys, JSON and receipts. The tagged v0.2.1 **receiver binary**
-cannot open schema v2.
+The tagged v0.3.0 binary upgrades to SQLite schema v2. Unreleased source
+upgrades schema v1 or v2 to v3. Consumer app clients keep the same route,
+signing keys, JSON and receipts. Old binaries cannot open a newer schema.
 
 Stop the receiver and other inbox commands. Keep the approved config and a
 consistent SQLite backup in a separate protected directory (create that
@@ -339,7 +339,7 @@ directory privately first). With the current binary, run:
 
 ```sh
 target/release/aurora-webhook --config config.local.json backup \
-  --output /absolute/private/backup/inbox-v1.sqlite3
+  --output /absolute/private/backup/inbox-before-upgrade.sqlite3
 target/release/aurora-webhook --config config.local.json plan
 target/release/aurora-webhook --config config.local.json apply --approve
 target/release/aurora-webhook --config config.local.json status
@@ -350,9 +350,16 @@ atomically under the owner lock. Existing receipts, deadlines and destination
 history remain. The usual `needs_review` rule still applies to deliveries that
 were running at shutdown. If migration fails, do not delete or relabel the
 database; stop, preserve the original backup, and inspect the error.
-For rollback, restore the untouched v1 backup and its config offline before
-launching the old binary. Reconcile any deliveries and receipts added after the
-backup before re-enabling senders or workers.
+For rollback, restore the untouched pre-upgrade database, approved config,
+and matching media tree offline before launching the old binary. Reconcile
+any newer deliveries and receipts before re-enabling senders or workers.
+
+Schema v3 retains an Enterprise inbox's trust profile and tenant identity
+even while its intake is disabled. The upgrade keeps the last approved local
+identity or, when it is disabled, recovers a single retained tenant. If
+legacy state cannot identify that tenant, leave the old inbox disabled and
+use a separate inbox for intake. Do not promote a local inbox or its backup
+to Operations.
 
 ## Try Enterprise Company Sync with synthetic data
 

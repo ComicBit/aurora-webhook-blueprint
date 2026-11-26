@@ -126,6 +126,13 @@ are `5d27510ba6c96ad52942a3dfe6a581ba9fa71424b4405b35549a2ad775765b09`
 (`fixture-ed25519`) and `6a1d98f5cba6d66a3abed46687b6408a388823e5648dc420e2b15f19a59ee5c0`
 (`fixture-rotation`).
 
+The [Operations trust proposal](https://github.com/ComicBit/aurora-diagnostic-dashboard/pull/104)
+changes only the trust tuple and keys. Its public review vectors are tested
+in-process against the receiver. Regular binaries reject
+`enterprise_operations_v1` for both environments; it is not an available
+deployment option. The tests do not establish live issuance or native
+interoperability. Never install the review pins in a running receiver.
+
 `max_artifact_bytes` limits one recording. `max_storage_bytes` and `max_records`
 limit this inbox's retained Enterprise reservations, actual payloads, and
 tombstones, separately from the consumer inbox. `max_concurrent_requests`
