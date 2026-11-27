@@ -12,12 +12,14 @@ Operations review vectors with a fixed clock and disposable SQLite inboxes.
 Additional checks cover signed duplicate JOSE header and claim fields,
 path and manifest ID binding, required scopes, pin overlap and retirement
 with retained replay state, and trust reassignment refusal after disable or
-backup restore. A separate CLI test verifies that normal binaries reject both
-Operations environments before creating an inbox.
+backup restore. CLI regressions cover explicit staging plan/apply, strict
+configuration and distinct pins, unapplied pin refusal, durable binding through
+disable/reapply, and production rejection before creating an inbox.
 
-This is source-only synthetic conformance. No live Operations pins, issuer
-runtime, native client, private-network staging run or namespace approval
-is covered.
+These are synthetic checks with disposable offline inboxes, not a running QA
+receiver. Operations staging is now an explicit configuration option; real
+pins/bootstrap, private host/TLS/base URL and signed native-client admission
+require separately coordinated runtime evidence. Production remains disabled.
 
 ## Rust 0.3.0 Enterprise local v1 preview
 

@@ -41,8 +41,8 @@ impl TrustProfile {
 
     pub(crate) fn require_enabled(self) -> Result<()> {
         ensure!(
-            self == Self::Local || cfg!(test),
-            "Operations Enterprise trust profiles are disabled in this receiver build"
+            self != Self::Production || cfg!(test),
+            "Production Operations Enterprise trust profile is disabled in this receiver build"
         );
         Ok(())
     }

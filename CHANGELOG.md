@@ -2,9 +2,11 @@
 
 ## Unreleased — Operations trust source conformance
 
-- Added fixed-clock receiver conformance for the proposed Operations
-  staging and production trust tuples. Neither profile can be enabled in
-  the receiver binary. The public review pins are for tests only.
+- Explicit `enterprise_operations_v1` staging configuration is available for
+  authorized private QA with a fresh inbox and authenticated offline pins;
+  production Operations remains disabled in the receiver binary.
+- Fixed-clock conformance covers staging and production trust tuples; production
+  is test-only. Public local/review pins are never runtime staging pins.
 - Schema v3 permanently binds Enterprise inboxes to a trust tuple, profile,
   organization and receiver independently of active pins. Back up before
   upgrading; changes between trust profiles require separate inboxes.

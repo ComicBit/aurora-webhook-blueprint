@@ -1,11 +1,11 @@
 # Enterprise Company Sync: local v1 contract
 
-**Local integration only.** No Operations-minted credential or native Company
-Sync contract was available in the adjacent checkouts. This adapter uses a
-non-production issuer, audience and token type. Do not enroll customers or
-forward real recordings. Freeze a shared Operations/native contract and test
-its actual signed vectors and clients before production. Consumer
-`POST /webhooks/aurora` is unchanged.
+The `enterprise_local_v1` profile is **synthetic integration only**. Do not
+enroll customers or forward real recordings under its public fixture keys.
+Unreleased source also supports an explicitly configured Operations staging
+profile for separately authorized private QA; production Operations remains
+disabled. Neither source conformance nor staging configuration proves native
+interoperability. Consumer `POST /webhooks/aurora` is unchanged.
 
 ## Upload proof
 
@@ -128,12 +128,43 @@ are `5d27510ba6c96ad52942a3dfe6a581ba9fa71424b4405b35549a2ad775765b09`
 (`fixture-ed25519`) and `6a1d98f5cba6d66a3abed46687b6408a388823e5648dc420e2b15f19a59ee5c0`
 (`fixture-rotation`).
 
-The [Operations trust proposal](https://github.com/ComicBit/aurora-diagnostic-dashboard/pull/104)
-changes only the trust tuple and keys. Its public review vectors are tested
-in-process against the receiver. Regular binaries reject
-`enterprise_operations_v1` for both environments; it is not an available
-deployment option. The tests do not establish live issuance or native
-interoperability. Never install the review pins in a running receiver.
+## Operations staging admission (unreleased)
+
+`enterprise_operations_v1` is mutually exclusive with `enterprise_local_v1`.
+Set its required `environment` to `staging`; its required `settings` object has
+the same limits, `org_id`, `receiver_id` and `public_keys` fields as the local
+profile. The binary fixes `typ` to `aurora-upload+jwt`, issuer to
+`https://hub-stage.auroraisyours.com/api/business/v1`, and audience to
+`aurora-company-sync-staging`. Production configuration is rejected before
+opening an inbox. There is no environment inference or fallback.
+
+Use a **fresh private QA inbox**, `consumer_enabled: false`, `destinations: []`,
+and a literal loopback listener behind the separately approved private TLS
+endpoint. Do not copy, restore or upgrade consumer/local fixture data into it.
+Obtain the exact tenant/receiver identity, key ID and raw 32-byte public pin
+from Operations' authenticated bootstrap packet. Independently verify the
+decoded key's SHA-256 fingerprint before configuring it. Do not generate an
+issuer key on the receiver or use any public local/review pin for staging.
+Do not initialize the inbox or expose ingress until its identity, pin, private
+host and TLS/base URL have been agreed.
+
+Review `plan`, then apply offline with `apply --approve` before `serve`.
+The durable profile/tuple/org/receiver binding cannot be reassigned across
+disable/re-enable, reapply or restore. An existing unbound inbox cannot be
+adopted as Operations. Pin-only rotation preserves the binding: stop the
+listener, apply verified old+new distinct pins, restart and confirm adoption
+before switching issuance. Wait at least 330 seconds after final old issuance
+before applying removal. A compromised pin is removed without that drain;
+stop/apply/restart is required for removal to take effect. Startup refuses a
+configuration that differs from the approved snapshot.
+
+Keys are imported offline only: no JWKS fetch, request-provided key URL,
+unknown-key fallback, local fallback or cross-environment trust. Routes,
+claims, exact manifest bytes, chunks, receipts and direct device-to-receiver
+transport remain the local wire contract above, with only the trust tuple
+and pins changed. The [Operations trust review](https://github.com/ComicBit/aurora-diagnostic-dashboard/pull/104)
+and its public synthetic vectors are conformance evidence, not runtime keys
+or proof of live issuance/native interoperability.
 
 `max_artifact_bytes` limits one recording. `max_storage_bytes` and `max_records`
 limit this inbox's retained Enterprise reservations, actual payloads, and
