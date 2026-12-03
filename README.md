@@ -124,11 +124,11 @@ destinations automatically. The local signer and examples are synthetic:
 and native clients have a frozen, staging-verified contract. Tagged v0.2.1
 binaries do not contain this adapter. [Back up and upgrade schema v1 offline](docs/getting-started.md#upgrade-a-rust-schema-v1-inbox).
 
-Unreleased source admits an explicitly configured Operations staging profile
-for separately authorized private QA with authenticated offline pins and a
-fresh inbox; production Operations remains disabled. No live native/receiver
-interoperability is established by source checks. See the
-[staging admission requirements](docs/enterprise-local-v1.md#operations-staging-admission-unreleased).
+Unreleased source supports explicitly configured Operations staging and production
+profiles with authenticated offline pins and fresh, separately bound inboxes.
+Source capability does not approve a production destination, customer media,
+activation or native interoperability. See the
+[Operations admission requirements](docs/enterprise-local-v1.md#operations-profile-admission-unreleased).
 
 ## How it works
 

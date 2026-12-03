@@ -216,6 +216,113 @@ async fn operations_conformance_signed_public_pack_on_receiver_routes() {
     }
 }
 
+#[tokio::test]
+async fn operations_conformance_isolates_profiles_pins_and_tenants_with_the_same_test_key() {
+    // Deterministic synthetic signer, fixed clock and fresh inboxes; no live trust or grants.
+    let pack = pack();
+    let key = Ed25519KeyPair::from_seed_unchecked(&[92; 32]).unwrap();
+    let wrong_key = Ed25519KeyPair::from_seed_unchecked(&[93; 32]).unwrap();
+    let header = r#"{"alg":"EdDSA","typ":"aurora-upload+jwt","kid":"isolation-only"}"#;
+    let raw = STANDARD.decode(&pack.manifests["original"].base64).unwrap();
+    for (snapshot, proof, other_issuer, other_audience) in [
+        (
+            "staging_overlap",
+            "staging-old",
+            "https://hub.auroraisyours.com/api/business/v1",
+            "aurora-company-sync-production",
+        ),
+        (
+            "production_overlap",
+            "production-old",
+            "https://hub-stage.auroraisyours.com/api/business/v1",
+            "aurora-company-sync-staging",
+        ),
+    ] {
+        let (_scratch, root) = scratch();
+        let mut cfg = config(&root, &pack, snapshot);
+        cfg.consumer_enabled = false;
+        cfg.enterprise_operations_v1
+            .as_mut()
+            .unwrap()
+            .settings
+            .public_keys = [(
+            "isolation-only".into(),
+            URL_SAFE_NO_PAD.encode(key.public_key()),
+        )]
+        .into();
+        let claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD
+                .decode(pack.proofs[proof].token.split('.').nth(1).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        apply(&cfg);
+        let receiver = Receiver::open(&cfg, pack.at);
+        for (field, value) in [
+            ("iss", other_issuer),
+            ("aud", other_audience),
+            ("org_id", "different-org"),
+            ("receiver_id", "different-receiver"),
+        ] {
+            let mut wrong = claims.clone();
+            wrong[field] = json!(value);
+            assert_eq!(
+                receiver
+                    .submit(PATH, &signed(&key, header, &wrong.to_string()), raw.clone())
+                    .await
+                    .0,
+                401,
+                "{snapshot}: {field}"
+            );
+        }
+        assert_eq!(
+            receiver
+                .submit(
+                    PATH,
+                    &signed(&wrong_key, header, &claims.to_string()),
+                    raw.clone()
+                )
+                .await
+                .0,
+            401
+        );
+        let local_header =
+            r#"{"alg":"EdDSA","typ":"aurora-upload-local+jwt","kid":"isolation-only"}"#;
+        let mut local_claims = claims.clone();
+        local_claims["iss"] = json!("https://issuer.example.test/aurora");
+        local_claims["aud"] = json!("aurora-company-sync-local");
+        let local_token = signed(&key, local_header, &local_claims.to_string());
+        assert_eq!(
+            receiver.submit(PATH, &local_token, raw.clone()).await.0,
+            401
+        );
+        let token = signed(&key, header, &claims.to_string());
+        let accepted = receiver.submit(PATH, &token, raw.clone()).await;
+        assert_eq!(accepted.0, 201);
+        assert_eq!(
+            receiver.submit(PATH, &token, raw.clone()).await,
+            (StatusCode::OK, accepted.1)
+        );
+        receiver.close().await;
+
+        let (_local_scratch, local_root) = scratch();
+        let mut local = cfg.clone();
+        local.data_dir = local_root.join("inbox");
+        local.enterprise_local_v1 = local
+            .enterprise_operations_v1
+            .take()
+            .map(|section| section.settings);
+        apply(&local);
+        let receiver = Receiver::open(&local, pack.at);
+        assert_eq!(receiver.submit(PATH, &token, raw.clone()).await.0, 401);
+        assert_eq!(
+            receiver.submit(PATH, &local_token, raw.clone()).await.0,
+            201
+        );
+        receiver.close().await;
+    }
+}
+
 fn signed(key: &Ed25519KeyPair, header: &str, claims: &str) -> String {
     let message = format!(
         "{}.{}",

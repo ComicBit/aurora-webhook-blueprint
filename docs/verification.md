@@ -6,20 +6,25 @@ device delivery.
 
 ## Unreleased Operations trust conformance
 
-`cargo test --locked` passed 61 tests on macOS arm64; Rustfmt and strict
-Clippy also passed. The actual Axum receiver routes processed all 58 public
+The earlier source-only trust baseline passed 61 tests on macOS arm64;
+Rustfmt and strict Clippy also passed. The Axum receiver routes processed all 58 public
 Operations review vectors with a fixed clock and disposable SQLite inboxes.
 Additional checks cover signed duplicate JOSE header and claim fields,
 path and manifest ID binding, required scopes, pin overlap and retirement
 with retained replay state, and trust reassignment refusal after disable or
-backup restore. CLI regressions cover explicit staging plan/apply, strict
-configuration and distinct pins, unapplied pin refusal, durable binding through
-disable/reapply, and production rejection before creating an inbox.
+backup restore. CLI regressions cover explicit staging and production plan/apply,
+strict configuration and distinct pins, unapplied pin refusal, and durable binding
+through disable/reapply. Both environments reject tenant, receiver, environment,
+Local-profile and initialized Consumer inbox reassignment. Fixed-clock route tests
+also use the same synthetic key across profiles to isolate tuple/tenant rejection
+from unknown-key rejection, including Operations-to-Local refusal.
 
-These are synthetic checks with disposable offline inboxes, not a running QA
-receiver. Operations staging is now an explicit configuration option; real
-pins/bootstrap, private host/TLS/base URL and signed native-client admission
-require separately coordinated runtime evidence. Production remains disabled.
+These are synthetic checks with disposable offline inboxes and in-process routes,
+not a running production receiver. Staging and production are explicit
+configuration options with no test-only admission bypass. Real pins/bootstrap,
+customer destination/media consent, private host/TLS/base URL, activation and
+signed native-client admission require separately coordinated evidence. Existing
+staging history and custody are not promoted or requalified by source changes.
 
 ## Rust 0.3.0 Enterprise local v1 preview
 

@@ -2,9 +2,9 @@
 
 The `enterprise_local_v1` profile is **synthetic integration only**. Do not
 enroll customers or forward real recordings under its public fixture keys.
-Unreleased source also supports an explicitly configured Operations staging
-profile for separately authorized private QA; production Operations remains
-disabled. Neither source conformance nor staging configuration proves native
+Unreleased source also supports explicitly configured Operations staging and
+production profiles. Production source capability is not destination, media
+consent or activation approval. Source conformance does not prove native
 interoperability. Consumer `POST /webhooks/aurora` is unchanged.
 
 ## Upload proof
@@ -128,25 +128,36 @@ are `5d27510ba6c96ad52942a3dfe6a581ba9fa71424b4405b35549a2ad775765b09`
 (`fixture-ed25519`) and `6a1d98f5cba6d66a3abed46687b6408a388823e5648dc420e2b15f19a59ee5c0`
 (`fixture-rotation`).
 
-## Operations staging admission (unreleased)
+## Operations profile admission (unreleased)
 
 `enterprise_operations_v1` is mutually exclusive with `enterprise_local_v1`.
-Set its required `environment` to `staging`; its required `settings` object has
-the same limits, `org_id`, `receiver_id` and `public_keys` fields as the local
-profile. The binary fixes `typ` to `aurora-upload+jwt`, issuer to
-`https://hub-stage.auroraisyours.com/api/business/v1`, and audience to
-`aurora-company-sync-staging`. Production configuration is rejected before
-opening an inbox. There is no environment inference or fallback.
+Its required `environment` is explicitly `staging` or `production`; `settings`
+has the same limits, `org_id`, `receiver_id` and `public_keys` fields as the local
+profile. Both use `typ: aurora-upload+jwt`, with fixed environment-specific trust:
 
-Use a **fresh private QA inbox**, `consumer_enabled: false`, `destinations: []`,
-and a literal loopback listener behind the separately approved private TLS
-endpoint. Do not copy, restore or upgrade consumer/local fixture data into it.
-Obtain the exact tenant/receiver identity, key ID and raw 32-byte public pin
-from Operations' authenticated bootstrap packet. Independently verify the
-decoded key's SHA-256 fingerprint before configuring it. Do not generate an
-issuer key on the receiver or use any public local/review pin for staging.
-Do not initialize the inbox or expose ingress until its identity, pin, private
-host and TLS/base URL have been agreed.
+- Staging issuer: `https://hub-stage.auroraisyours.com/api/business/v1`;
+  audience: `aurora-company-sync-staging`.
+- Production issuer: `https://hub.auroraisyours.com/api/business/v1`;
+  audience: `aurora-company-sync-production`.
+
+There is no environment inference, default-production selection or fallback.
+The issuer is proof authority, not a media relay or receiver destination.
+
+Each environment requires a **fresh, separately approved private inbox**,
+`consumer_enabled: false`, `destinations: []`, and a literal loopback listener
+behind its approved private TLS destination. Do not copy, restore, upgrade or
+promote consumer/local/staging data into a production inbox. Obtain the exact
+server-resolved organization/receiver identity and upload key ID/raw32 public pin
+through authenticated Operations bootstrap. Independently verify the decoded
+key's SHA-256 fingerprint against the authenticated out-of-band value before
+configuring it. Never install issuer signing keys, lease keys, other-environment
+pins or public local/review pins as receiver authority.
+
+Production needs separate customer destination/media consent, custody ownership
+and correlated native qualification; metadata infrastructure approval alone is
+insufficient. Do not initialize an inbox or expose ingress until its identity,
+pins, bounds, private host and TLS/base URL are agreed. Existing staging inboxes,
+namespaces and runtime custody remain staging.
 
 Review `plan`, then apply offline with `apply --approve` before `serve`.
 The durable profile/tuple/org/receiver binding cannot be reassigned across

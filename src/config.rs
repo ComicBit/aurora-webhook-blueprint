@@ -299,8 +299,7 @@ impl Config {
             self.consumer_enabled || enterprise.is_some(),
             "at least one webhook intake must be enabled"
         );
-        if let Some((profile, settings)) = enterprise {
-            profile.require_enabled()?;
+        if let Some((_, settings)) = enterprise {
             settings.validate()?;
         }
         ensure!(

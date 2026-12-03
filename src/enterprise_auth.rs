@@ -38,14 +38,6 @@ impl TrustProfile {
             ),
         }
     }
-
-    pub(crate) fn require_enabled(self) -> Result<()> {
-        ensure!(
-            self != Self::Production || cfg!(test),
-            "Production Operations Enterprise trust profile is disabled in this receiver build"
-        );
-        Ok(())
-    }
 }
 
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -216,7 +208,6 @@ pub(crate) struct Verifier {
 
 impl Verifier {
     pub(crate) fn new(profile: TrustProfile, config: &EnterpriseConfig) -> Result<Self> {
-        profile.require_enabled()?;
         let (token_type, issuer, audience) = profile.tuple();
         let keys = config
             .pins()?
