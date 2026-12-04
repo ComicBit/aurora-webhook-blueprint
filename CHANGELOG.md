@@ -2,6 +2,12 @@
 
 ## Unreleased — Operations trust source conformance
 
+- Added explicitly qualified manifest v2 with required safe-integer recording
+  duration, optional actual capture-start UTC time and optional won-only exact
+  amount/currency. V1 remains unchanged and rejects new fields.
+- Added synthetic sender/time/sale examples and a read-only verified-uploader
+  projection that separates latest text/audio from the latest outcome and amount.
+  New reported fields remain only in the retained manifest and erase with it.
 - Explicit `enterprise_operations_v1` staging and production configurations use
   the same strict verifier and durable inbox binding. Removed the obsolete
   production build gate; no implicit environment or trust fallback is added.

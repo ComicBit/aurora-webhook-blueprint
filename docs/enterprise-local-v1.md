@@ -1,4 +1,4 @@
-# Enterprise Company Sync: local v1 contract
+# Enterprise Company Sync receiver contracts
 
 The `enterprise_local_v1` profile is **synthetic integration only**. Do not
 enroll customers or forward real recordings under its public fixture keys.
@@ -60,8 +60,8 @@ Bodyless operations require an empty body.
 | `PUT /events/{event_id}/audio/{artifact_id}/chunks/{index}` | `application/octet-stream`, exact chunk bytes; `x-aurora-chunk-sha256` required | `200`, receipt JSON after fsync and commit or matching retry |
 | `POST /events/{event_id}/finalize` | empty | `200` complete (including repeat); receipt JSON after durable publication |
 
-The manifest requires `version: 1`, `session_id`, `event_id` and `revision`
-(positive signed 32-bit). Include at least one of:
+The legacy manifest requires `version: 1`, `session_id`, `event_id` and `revision`
+(positive signed 32-bit). Both versions include at least one of:
 
 - `text`: an object with optional string `title`, `transcript`, `summary`,
   or `action_items` array of `{text, completed}`.
@@ -77,6 +77,64 @@ let the preceding incomplete event expire before admitting a newer revision.
 Omission means no update; an outcome-only revision does not erase prior text
 or audio. Verified attribution identifies the uploader, not the truth of the
 meeting, sale, or participant consent.
+
+### Qualified manifest v2: sender, timing and optional sale amount
+
+The [synthetic v2 manifest](../fixtures/enterprise-local/manifest-v2.json) follows
+the phone's supported text shape (`transcript`, `summary`, `action_items`; no
+`title`), with sorted keys, compact UTF-8 bytes and no terminal newline. These
+are synthetic fixed values, not bytes captured from a real phone, a token or a
+customer record. Hash the exact file bytes for this example; never re-encode
+an already frozen native event. Uploader identity is still the verified proof's
+`org_id` and `user_id`, never a field in this manifest.
+`user_id` is the canonical employee UUID signed by Operations after live identity
+verification. It is not `sub`, an email/name, a device or proof that this employee
+authored the meeting. Ten distinct employees remain ten distinct uploader IDs;
+never infer identity across trust environments.
+
+V2 retains the v1 content/audio/outcome shape and adds:
+
+- Required `recorded_duration_ms`: JSON integer `0..9007199254740991`, reported
+  from the canonical closed recording sample extent, not a UI/upload timer.
+- Optional `recording_started_at_ms`: JSON integer `1..9007199254740991`, actual
+  persisted capture-start UTC epoch milliseconds. Omit unknown legacy/crash
+  time; never substitute created/stop/upload time or GPS/location.
+- Optional `sale_amount`: exactly `{currency, amount_minor, fraction_digits}`,
+  only alongside explicit `outcome: "won"`. `currency` is three uppercase ASCII
+  letters; native's ISO chooser owns catalogue validity. `amount_minor` is a
+  canonical nonnegative decimal **string** in `0..9223372036854775807`: no plus,
+  minus, leading zero except `"0"`, decimal point, exponent or separators.
+  `fraction_digits` is an integer `0..4`. For example USD `"12345"` with scale
+  `2` represents 123.45; retain the string and scale without a floating-point
+  round trip. Do not combine different currencies or infer conversions.
+
+New fields cannot be null; v1 rejects them even when null. All money fields are
+required within an object, with duplicate/unknown fields and positional arrays
+rejected. Other outcomes or an absent outcome cannot carry `sale_amount`.
+Metadata alone does not create an event: nonempty text, audio or outcome remains
+required. Reported time, currency and amount are not verified clock, ISO-catalogue,
+price, participant-consent or financial-ledger assertions.
+
+Won without an amount is still won. To remove an earlier amount, submit a new
+event/higher revision with an explicit outcome and omit `sale_amount`; never
+recover an older amount with `COALESCE`. A content revision without an outcome
+leaves the previous outcome/amount unchanged. Preserve canonical timing across
+corrections. Exact event replay retains identical bytes and digest; stale or
+cross-employee revisions still conflict.
+
+**Compatibility is opt-in, not discovery.** Old strict receivers reject v2.
+Operations' receiver-specific policy/grant `receiver.manifestVersion` is `1`
+when absent, or exactly `1|2`; only an explicitly qualified environment/org/
+receiver may advertise `2`. Freeze format and bytes after fresh receiver-specific
+disclosure, recheck v2 eligibility at every dispatch, and never silently downgrade,
+upgrade or rewrite a queued event. V1 retries remain v1. JWT claim `v: 1`, its
+300-second trust/replay limits, existing scopes, routes and receipt shape do not
+change. No timing, amount or manifest body is sent to Business activity/grant APIs.
+
+The receiver retains these values only in the original digest-bound manifest.
+Expiry/deletion clears that payload; there is no separate retained timing/money
+table or schema migration. Offline exports carry verified uploader context in
+`receipt.json` and the exact reported values in `manifest.json`.
 
 Receipts expose `event_id`, `session_id`, `revision`, `state` (`uploading` or
 `complete`), nullable `artifact_id`, `received_bytes` and `expires_at` (Unix
@@ -204,19 +262,33 @@ updates. Pick the latest completed outcome-bearing revision for a session,
 independent of the latest revision containing text or audio. Keep verified
 receipt context outside any text/agent-generated fields.
 
-For example, this read-only query returns the latest retained sale answer per
-verified employee/session; only a row with `outcome = 'won'` counts as a sale:
+### Verified sender and independent current-content/outcome projections
 
-```sql
-WITH answers AS (
-  SELECT e.org_id, e.receiver_id, e.session_id, s.user_id, e.event_id, e.outcome,
-         row_number() OVER (
-           PARTITION BY e.org_id, e.receiver_id, e.session_id ORDER BY e.revision DESC
-         ) AS newest
-  FROM enterprise_receipts AS e
-  JOIN enterprise_sessions AS s USING (org_id, receiver_id, session_id)
-  WHERE e.state = 'complete' AND e.expires_at > unixepoch() AND e.outcome IS NOT NULL
-)
-SELECT org_id, receiver_id, session_id, user_id, event_id, outcome
-FROM answers WHERE newest = 1;
+This **synthetic decoded claim excerpt** is separate from the manifest, not an
+authentication credential or a complete JWT. Actual attribution requires signature,
+tuple, scope, tenant and expiry verification first:
+
+```json
+{
+  "org_id": "fixture-org",
+  "receiver_id": "fixture-receiver",
+  "user_id": "20000000-0000-4000-8000-000000000001",
+  "session_id": "30000000-0000-4000-8000-000000000001",
+  "event_id": "40000000-0000-4000-8000-000000000001"
+}
 ```
+
+Use the [read-only retained-data projection](../scripts/enterprise-projection.sql)
+against an OS-authorized private database. It joins `enterprise_sessions.user_id`
+to receipts, independently selects latest completed/unexpired text, audio, timing
+and outcome-bearing revisions, and takes amount **from that same outcome event**.
+Its `amount_minor` column remains text. `:as_of` is an optional Unix-seconds
+parameter, defaulting to current UTC; manifest times are milliseconds.
+
+An outcome-free content update cannot hide a prior win; a later explicit won
+without amount clears the amount. This finite-retention projection is not a
+permanent ledger or a reason to resurrect deleted/expired content from a backup.
+For a verified offline bundle use `enterprise-export`: `receipt.json` contains
+verified `org_id`, `receiver_id`, `user_id` and digests, while `manifest.json`
+contains reported meeting fields. Export refuses incomplete/expired events and
+digest mismatches. Do not label arbitrary body identity, names or labels verified.

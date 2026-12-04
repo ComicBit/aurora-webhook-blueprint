@@ -1111,7 +1111,7 @@ mod tests {
     use axum::http::{HeaderMap, header::AUTHORIZATION};
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use ring::signature::{Ed25519KeyPair, KeyPair};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     struct Fixture {
         config: Config,
@@ -1123,6 +1123,10 @@ mod tests {
 
     impl Fixture {
         fn new(budget: u64) -> Self {
+            Self::with_records(budget, 8)
+        }
+
+        fn with_records(budget: u64, max_records: u32) -> Self {
             let temp = tempfile::tempdir().unwrap();
             let mut config = Config {
                 data_dir: temp.path().canonicalize().unwrap().join("data"),
@@ -1135,7 +1139,7 @@ mod tests {
                 receiver_id: "test-receiver".into(),
                 max_artifact_bytes: budget,
                 max_storage_bytes: budget,
-                max_records: 8,
+                max_records,
                 max_concurrent_requests: 1,
                 upload_ttl_seconds: 30,
                 retention_seconds: 120,
@@ -1169,7 +1173,7 @@ mod tests {
                     "aud": "aurora-company-sync-local",
                     "org_id": "test-org",
                     "receiver_id": "test-receiver",
-                    "user_id": Uuid::from_u128(1).to_string(),
+                    "user_id": Uuid::from_u128(upload.user).to_string(),
                     "session_id": upload.session,
                     "event_id": upload.event,
                     "manifest_sha256": hex::encode(Sha256::digest(&upload.raw)),
@@ -1197,6 +1201,7 @@ mod tests {
     const ARTIFACT: &str = "00000000-0000-0000-0000-0000000000a0";
 
     struct Upload {
+        user: u128,
         event: String,
         session: String,
         raw: Bytes,
@@ -1224,6 +1229,7 @@ mod tests {
             );
             Self {
                 event,
+                user: 1,
                 session,
                 raw,
             }
@@ -1233,6 +1239,40 @@ mod tests {
             Request::Admit {
                 manifest: Manifest::parse(&self.raw).unwrap(),
                 raw: self.raw.clone(),
+            }
+        }
+
+        fn v2(
+            id: u128,
+            user: u128,
+            session: &str,
+            revision: i32,
+            outcome: Option<&str>,
+            amount: Option<&str>,
+        ) -> Self {
+            let event = Uuid::from_u128(id).to_string();
+            let mut value: Value = serde_json::from_slice(include_bytes!(
+                "../fixtures/enterprise-local/manifest-v2.json"
+            ))
+            .unwrap();
+            value["event_id"] = json!(event);
+            value["session_id"] = json!(session);
+            value["revision"] = json!(revision);
+            if let Some(outcome) = outcome {
+                value["outcome"] = json!(outcome);
+            } else {
+                value.as_object_mut().unwrap().remove("outcome");
+            }
+            if let Some(amount) = amount {
+                value["sale_amount"]["amount_minor"] = json!(amount);
+            } else {
+                value.as_object_mut().unwrap().remove("sale_amount");
+            }
+            Self {
+                user,
+                event,
+                session: session.into(),
+                raw: serde_json::to_vec(&value).unwrap().into(),
             }
         }
     }
@@ -1499,5 +1539,183 @@ mod tests {
         let usage = usage(&store.db).unwrap();
         assert_eq!(usage.records, 0);
         assert_eq!(usage.replay_records, 0);
+    }
+
+    #[test]
+    fn v2_verified_ten_senders_projection_corrections_export_and_erasure() {
+        fn project(store: &EnterpriseStore, at: i64) -> std::collections::BTreeMap<String, Value> {
+            let mut statement = store
+                .db
+                .prepare(include_str!("../scripts/enterprise-projection.sql"))
+                .unwrap();
+            statement
+                .query_map(rusqlite::named_params! {":as_of": at}, |row| {
+                    let user: String = row.get("user_id")?;
+                    Ok((user, json!({
+                        "outcome": row.get::<_, Option<String>>("outcome")?,
+                        "amount_minor": row.get::<_, Option<String>>("amount_minor")?,
+                        "currency": row.get::<_, Option<String>>("currency")?,
+                        "fraction_digits": row.get::<_, Option<i64>>("fraction_digits")?,
+                        "text_event_id": row.get::<_, Option<String>>("text_event_id")?,
+                        "audio_event_id": row.get::<_, Option<String>>("audio_event_id")?,
+                        "outcome_revision": row.get::<_, Option<i64>>("outcome_revision")?,
+                        "recorded_duration_ms": row.get::<_, Option<i64>>("recorded_duration_ms")?,
+                        "recording_started_at_ms": row.get::<_, Option<i64>>("recording_started_at_ms")?,
+                    })))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        }
+
+        let fixture = Fixture::with_records(1 << 20, 32);
+        let mut store = fixture.store();
+        let mut expected = std::collections::BTreeMap::new();
+        let mut original = None;
+        for user in 1..=10 {
+            let session = Uuid::from_u128(500 + user).to_string();
+            let mut upload = Upload::v2(100 + user, user, &session, 1, Some("won"), Some("12345"));
+            if user == 1 {
+                let mut value: Value = serde_json::from_slice(&upload.raw).unwrap();
+                value["audio"] = json!({
+                    "artifact_id": ARTIFACT, "length": 3,
+                    "sha256": hex::encode(Sha256::digest(b"v2a")), "media_type": "audio/wav",
+                });
+                upload.raw = serde_json::to_vec(&value).unwrap().into();
+            }
+            store
+                .execute(
+                    upload.admit(),
+                    fixture.proof(&upload, 1000 + user, 100),
+                    100,
+                )
+                .unwrap();
+            if user == 1 {
+                store
+                    .execute(
+                        chunk(0, Bytes::from_static(b"v2a")),
+                        fixture.proof(&upload, 1000 + user, 100),
+                        100,
+                    )
+                    .unwrap();
+                store
+                    .execute(
+                        Request::Finalize,
+                        fixture.proof(&upload, 1000 + user, 100),
+                        100,
+                    )
+                    .unwrap();
+            }
+            expected.insert(
+                Uuid::from_u128(user).to_string(),
+                json!({
+                    "outcome": "won", "amount_minor": "12345", "currency": "USD",
+                    "outcome_revision": 1, "recorded_duration_ms": 60000,
+                    "recording_started_at_ms": 1760000000000i64,
+                    "fraction_digits": 2, "text_event_id": upload.event,
+                    "audio_event_id": if user == 1 { Some(&upload.event) } else { None },
+                }),
+            );
+            if user == 1 {
+                original = Some(upload);
+            }
+        }
+        assert_eq!(project(&store, 100), expected);
+
+        let user = Uuid::from_u128(1).to_string();
+        let session = Uuid::from_u128(501).to_string();
+        let original = original.unwrap();
+        let mut foreign = Upload::v2(101, 99, &session, 1, Some("won"), Some("12345"));
+        foreign.raw = original.raw.clone();
+        assert!(matches!(
+            store.execute(Request::Status, fixture.proof(&foreign, 2000, 100), 100),
+            Err(Failure::Conflict)
+        ));
+        let export_root = fixture.temp.path().canonicalize().unwrap();
+        let export = export_root.join("verified-v2");
+        store.export(&original.event, &export, 100).unwrap();
+        let receipt: Value =
+            serde_json::from_slice(&std::fs::read(export.join("receipt.json")).unwrap()).unwrap();
+        assert_eq!(receipt["user_id"], user);
+        assert_eq!(receipt["org_id"], "test-org");
+        assert_eq!(
+            std::fs::read(export.join("manifest.json")).unwrap(),
+            original.raw
+        );
+        assert_eq!(std::fs::read(export.join("audio.bin")).unwrap(), b"v2a");
+
+        for (revision, outcome, amount, expected_outcome, expected_amount, expected_revision) in [
+            (2, None, None, "won", Some("12345"), 1),
+            (
+                3,
+                Some("won"),
+                Some("9007199254740993"),
+                "won",
+                Some("9007199254740993"),
+                3,
+            ),
+            (4, Some("won"), None, "won", None, 4),
+            (5, Some("not_won"), None, "not_won", None, 5),
+        ] {
+            let mut upload = Upload::v2(
+                200 + revision as u128,
+                1,
+                &session,
+                revision,
+                outcome,
+                amount,
+            );
+            if revision == 3 {
+                let mut value: Value = serde_json::from_slice(&upload.raw).unwrap();
+                value["sale_amount"]["currency"] = json!("JPY");
+                value["sale_amount"]["fraction_digits"] = json!(0);
+                upload.raw = serde_json::to_vec(&value).unwrap().into();
+            }
+            if revision == 4 {
+                let mut value: Value = serde_json::from_slice(&upload.raw).unwrap();
+                value["text"] = json!({"title": null});
+                upload.raw = serde_json::to_vec(&value).unwrap().into();
+            }
+            store
+                .execute(
+                    upload.admit(),
+                    fixture.proof(&upload, 3000 + revision as u128, 100),
+                    100,
+                )
+                .unwrap();
+            let expected_row = expected.get_mut(&user).unwrap();
+            expected_row["outcome"] = json!(expected_outcome);
+            expected_row["amount_minor"] = json!(expected_amount);
+            expected_row["currency"] = match revision {
+                2 => json!("USD"),
+                3 => json!("JPY"),
+                _ => Value::Null,
+            };
+            expected_row["fraction_digits"] = match revision {
+                2 => json!(2),
+                3 => json!(0),
+                _ => Value::Null,
+            };
+            if revision != 4 {
+                expected_row["text_event_id"] = json!(upload.event);
+            }
+            expected_row["outcome_revision"] = json!(expected_revision);
+            assert_eq!(project(&store, 100), expected);
+        }
+        foreign = Upload::v2(299, 1, &session, 2, Some("won"), Some("999"));
+        assert!(matches!(
+            store.execute(foreign.admit(), fixture.proof(&foreign, 4000, 100), 100),
+            Err(Failure::Conflict)
+        ));
+        assert_eq!(project(&store, 100), expected);
+        for _ in 0..3 {
+            store.expire(1000).unwrap();
+        }
+        assert!(project(&store, 1000).is_empty());
+        assert!(
+            store
+                .export(&original.event, &export_root.join("expired"), 1000)
+                .is_err()
+        );
     }
 }

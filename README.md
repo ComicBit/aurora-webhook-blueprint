@@ -130,6 +130,13 @@ Source capability does not approve a production destination, customer media,
 activation or native interoperability. See the
 [Operations admission requirements](docs/enterprise-local-v1.md#operations-profile-admission-unreleased).
 
+The [qualified v2 sample](fixtures/enterprise-local/manifest-v2.json) adds reported
+recording duration/start time and optional won-only amount/currency. Sender
+attribution comes only from signed organization/employee claims; the
+[verified-user projection](scripts/enterprise-projection.sql) keeps latest
+text/audio and outcome/amount separate. V2 requires receiver-specific policy
+qualification and fresh disclosure; strict legacy receivers remain v1.
+
 ## How it works
 
 1. **Choose the content in Aurora:** transcript, summary and action items, or

@@ -576,3 +576,86 @@ fn operations_conformance_refuses_local_legacy_consumer_and_orphan_store_adoptio
     .unwrap();
     assert_apply_refused(&operations, "cannot adopt an existing media directory");
 }
+
+#[tokio::test]
+async fn operations_conformance_v2_keeps_digest_scope_tenant_and_identity_binding() {
+    let pack = pack();
+    let key = Ed25519KeyPair::from_seed_unchecked(&[95; 32]).unwrap();
+    let header = r#"{"alg":"EdDSA","typ":"aurora-upload+jwt","kid":"v2-test-only"}"#;
+    let raw = include_bytes!("../fixtures/enterprise-local/manifest-v2.json").to_vec();
+    for (snapshot, proof) in [
+        ("staging_overlap", "staging-old"),
+        ("production_overlap", "production-old"),
+    ] {
+        let (_scratch, root) = scratch();
+        let mut cfg = config(&root, &pack, snapshot);
+        cfg.enterprise_operations_v1
+            .as_mut()
+            .unwrap()
+            .settings
+            .public_keys = [(
+            "v2-test-only".into(),
+            URL_SAFE_NO_PAD.encode(key.public_key()),
+        )]
+        .into();
+        apply(&cfg);
+        let receiver = Receiver::open(&cfg, pack.at);
+        let mut claims: Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD
+                .decode(pack.proofs[proof].token.split('.').nth(1).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        claims["manifest_sha256"] = json!(hex::encode(Sha256::digest(&raw)));
+        let mut wrong = claims.clone();
+        wrong["scopes"] = json!(["manifest"]);
+        assert_eq!(
+            receiver
+                .submit(PATH, &signed(&key, header, &wrong.to_string()), raw.clone())
+                .await
+                .0,
+            401
+        );
+        wrong = claims.clone();
+        wrong["org_id"] = json!("foreign-org");
+        assert_eq!(
+            receiver
+                .submit(PATH, &signed(&key, header, &wrong.to_string()), raw.clone())
+                .await
+                .0,
+            401
+        );
+        let mut spoofed: Value = serde_json::from_slice(&raw).unwrap();
+        spoofed["user_id"] = json!(OTHER_ID);
+        let spoofed = serde_json::to_vec(&spoofed).unwrap();
+        wrong = claims.clone();
+        wrong["manifest_sha256"] = json!(hex::encode(Sha256::digest(&spoofed)));
+        assert_eq!(
+            receiver
+                .submit(PATH, &signed(&key, header, &wrong.to_string()), spoofed)
+                .await
+                .0,
+            400
+        );
+        let token = signed(&key, header, &claims.to_string());
+        let accepted = receiver.submit(PATH, &token, raw.clone()).await;
+        assert_eq!(accepted.0, 201);
+        assert_eq!(
+            receiver.submit(PATH, &token, raw.clone()).await,
+            (StatusCode::OK, accepted.1)
+        );
+        let mut changed = raw.clone();
+        changed.push(b' ');
+        assert_eq!(receiver.submit(PATH, &token, changed).await.0, 422);
+        wrong = claims.clone();
+        wrong["user_id"] = json!(OTHER_ID);
+        assert_eq!(
+            receiver
+                .submit(PATH, &signed(&key, header, &wrong.to_string()), raw.clone())
+                .await
+                .0,
+            409
+        );
+        receiver.close().await;
+    }
+}

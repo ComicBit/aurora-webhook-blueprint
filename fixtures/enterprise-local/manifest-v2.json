@@ -1,0 +1,1 @@
+{"event_id":"40000000-0000-4000-8000-000000000001","outcome":"won","recorded_duration_ms":60000,"recording_started_at_ms":1760000000000,"revision":1,"sale_amount":{"amount_minor":"12345","currency":"USD","fraction_digits":2},"session_id":"30000000-0000-4000-8000-000000000001","text":{"transcript":"Synthetic sender, timing and sale example"},"version":2}

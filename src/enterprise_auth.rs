@@ -481,6 +481,12 @@ pub(crate) struct Manifest {
     #[serde(default, deserialize_with = "deserialize_optional_object")]
     pub(crate) audio: Option<Audio>,
     pub(crate) outcome: Option<Outcome>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    recorded_duration_ms: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    recording_started_at_ms: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    sale_amount: Option<Object<SaleAmount>>,
 }
 
 impl Manifest {
@@ -489,7 +495,7 @@ impl Manifest {
         let Object(manifest): Object<Self> =
             serde_json::from_slice(raw).map_err(|_| anyhow!("invalid Enterprise manifest"))?;
         ensure!(
-            manifest.version == 1
+            manifest.valid_metadata()
                 && valid_uuid(&manifest.session_id)
                 && valid_uuid(&manifest.event_id)
                 && manifest.revision > 0
@@ -501,6 +507,89 @@ impl Manifest {
         );
         Ok(manifest)
     }
+
+    fn valid_metadata(&self) -> bool {
+        const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+        match self.version {
+            1 => {
+                self.recorded_duration_ms.is_none()
+                    && self.recording_started_at_ms.is_none()
+                    && self.sale_amount.is_none()
+            }
+            2 => {
+                self.recorded_duration_ms
+                    .is_some_and(|value| value <= MAX_SAFE_INTEGER)
+                    && self
+                        .recording_started_at_ms
+                        .is_none_or(|value| (1..=MAX_SAFE_INTEGER).contains(&value))
+                    && self.sale_amount.as_ref().is_none_or(|Object(amount)| {
+                        amount.fraction_digits <= 4 && matches!(self.outcome, Some(Outcome::Won))
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
+// New optional fields may be omitted, but explicit null is not a wire value.
+fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaleAmount {
+    #[serde(rename = "currency", deserialize_with = "deserialize_currency")]
+    _currency: (),
+    #[serde(rename = "amount_minor", deserialize_with = "deserialize_amount_minor")]
+    _amount_minor: (),
+    fraction_digits: u8,
+}
+
+// Validate without copying strings: the original digest-bound manifest owns these values.
+fn validated_string<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    valid: fn(&str) -> bool,
+) -> std::result::Result<(), D::Error> {
+    struct ValidatedString(fn(&str) -> bool);
+    impl de::Visitor<'_> for ValidatedString {
+        type Value = ();
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a valid sale string")
+        }
+
+        fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<(), E> {
+            if (self.0)(value) {
+                Ok(())
+            } else {
+                Err(E::custom("invalid sale string"))
+            }
+        }
+    }
+    deserializer.deserialize_str(ValidatedString(valid))
+}
+
+fn deserialize_currency<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<(), D::Error> {
+    validated_string(deserializer, |value| {
+        value.len() == 3 && value.bytes().all(|byte| byte.is_ascii_uppercase())
+    })
+}
+
+fn deserialize_amount_minor<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<(), D::Error> {
+    validated_string(deserializer, |value| {
+        !value.is_empty()
+            && value.len() <= 19
+            && (value.len() == 1 || !value.starts_with('0'))
+            && value.bytes().all(|byte| byte.is_ascii_digit())
+            && value.parse::<i64>().is_ok()
+    })
 }
 
 #[derive(Deserialize)]
@@ -815,6 +904,157 @@ mod tests {
                 Manifest::parse(body(fields).as_bytes()).is_err(),
                 "{fields}"
             );
+        }
+    }
+
+    #[test]
+    fn v2_validates_safe_integer_timing_and_exact_won_amounts() {
+        let original: Value = serde_json::from_slice(include_bytes!(
+            "../fixtures/enterprise-local/manifest-v2.json"
+        ))
+        .unwrap();
+        let accepts = |value: &Value| Manifest::parse(&serde_json::to_vec(value).unwrap()).is_ok();
+        assert!(accepts(&original));
+        for duration in [0, (1u64 << 53) - 1] {
+            let mut value = original.clone();
+            value["recorded_duration_ms"] = duration.into();
+            assert!(accepts(&value));
+        }
+        for start in [1, (1u64 << 53) - 1] {
+            let mut value = original.clone();
+            value["recording_started_at_ms"] = start.into();
+            assert!(accepts(&value));
+        }
+        for amount in ["0", "9007199254740993", "9223372036854775807"] {
+            for digits in [0, 4] {
+                let mut value = original.clone();
+                value["sale_amount"]["amount_minor"] = amount.into();
+                value["sale_amount"]["fraction_digits"] = digits.into();
+                assert!(accepts(&value));
+            }
+        }
+        let mut without_amount = original.clone();
+        without_amount
+            .as_object_mut()
+            .unwrap()
+            .remove("sale_amount");
+        without_amount
+            .as_object_mut()
+            .unwrap()
+            .remove("recording_started_at_ms");
+        assert!(accepts(&without_amount));
+        for outcome in ["not_won", "unknown", "skipped"] {
+            let mut value = without_amount.clone();
+            value["outcome"] = outcome.into();
+            assert!(accepts(&value));
+        }
+        for field in [
+            "recorded_duration_ms",
+            "recording_started_at_ms",
+            "sale_amount",
+        ] {
+            let mut value = original.clone();
+            value.as_object_mut().unwrap().remove(field);
+            assert_eq!(accepts(&value), field != "recorded_duration_ms", "{field}");
+            for bad in [
+                Value::Null,
+                Value::Bool(true),
+                Value::String("1".into()),
+                serde_json::json!(-1),
+                serde_json::json!(1.5),
+                serde_json::json!(1u64 << 53),
+            ] {
+                let mut value = original.clone();
+                value[field] = bad;
+                assert!(!accepts(&value), "{field}: {value}");
+            }
+        }
+        let mut zero_start = original.clone();
+        zero_start["recording_started_at_ms"] = 0.into();
+        assert!(!accepts(&zero_start));
+        for (field, bad) in [
+            ("currency", serde_json::json!("usd")),
+            ("currency", serde_json::json!("US")),
+            ("currency", serde_json::json!("UŚD")),
+            ("currency", Value::Null),
+            ("amount_minor", serde_json::json!(123)),
+            ("amount_minor", Value::Null),
+            ("fraction_digits", serde_json::json!(-1)),
+            ("fraction_digits", serde_json::json!(5)),
+            ("fraction_digits", serde_json::json!(1.5)),
+            ("fraction_digits", Value::Null),
+            ("extra", serde_json::json!(true)),
+        ] {
+            let mut value = original.clone();
+            value["sale_amount"][field] = bad;
+            assert!(!accepts(&value), "{field}: {value}");
+        }
+        for amount in [
+            "",
+            "00",
+            "01",
+            "-1",
+            "+1",
+            "1.0",
+            "1e2",
+            "1,000",
+            " 1",
+            "9223372036854775808",
+        ] {
+            let mut value = original.clone();
+            value["sale_amount"]["amount_minor"] = amount.into();
+            assert!(!accepts(&value), "{amount}");
+        }
+        for outcome in [
+            Value::Null,
+            serde_json::json!("not_won"),
+            serde_json::json!("unknown"),
+            serde_json::json!("skipped"),
+        ] {
+            let mut value = original.clone();
+            value["outcome"] = outcome;
+            assert!(!accepts(&value));
+        }
+        let mut metadata_only = original.clone();
+        for field in ["text", "outcome", "sale_amount"] {
+            metadata_only.as_object_mut().unwrap().remove(field);
+        }
+        assert!(!accepts(&metadata_only));
+        for field in [
+            "recorded_duration_ms",
+            "recording_started_at_ms",
+            "sale_amount",
+        ] {
+            let mut v1: Value = serde_json::from_slice(MANIFEST_JSON).unwrap();
+            for supplied in [original[field].clone(), Value::Null] {
+                v1[field] = supplied;
+                assert!(!accepts(&v1), "v1 accepted {field}");
+            }
+        }
+        let raw = serde_json::to_string(&original).unwrap();
+        for duplicate in [
+            raw.replacen("\"version\":2", "\"version\":2,\"version\":2", 1),
+            raw.replacen(
+                "\"recorded_duration_ms\":60000",
+                "\"recorded_duration_ms\":60000,\"recorded_duration_ms\":60000",
+                1,
+            ),
+            raw.replacen(
+                "\"currency\":\"USD\"",
+                "\"currency\":\"USD\",\"currency\":\"USD\"",
+                1,
+            ),
+        ] {
+            assert!(Manifest::parse(duplicate.as_bytes()).is_err());
+        }
+        for sale in [
+            serde_json::json!([]),
+            serde_json::json!({}),
+            serde_json::json!(["USD", "123", 2]),
+        ] {
+            let mut value = original.clone();
+            value["sale_amount"] = sale;
+            assert!(!accepts(&value));
         }
     }
 }
