@@ -280,7 +280,21 @@ mod tests {
         for version in [1, 2] {
             let mut legacy = original.clone();
             legacy["version"] = json!(version);
+            if version == 1 {
+                legacy
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("recorded_duration_ms");
+                legacy
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("recording_started_at_ms");
+            }
             assert!(!accepts(&legacy));
+            for transcript in [json!("legacy flat text"), Value::Null] {
+                legacy["text"]["transcript"] = transcript;
+                assert!(accepts(&legacy));
+            }
         }
         for invalid in [json!("flat text"), Value::Null, json!([])] {
             let mut value = original.clone();
@@ -292,17 +306,28 @@ mod tests {
             json!({"action_items": []}),
         ] {
             let mut without_transcript = original.clone();
+            without_transcript
+                .as_object_mut()
+                .unwrap()
+                .remove("outcome");
             without_transcript["text"] = text;
             assert!(accepts(&without_transcript));
         }
         let mut outcome_only = original.clone();
         outcome_only.as_object_mut().unwrap().remove("text");
         assert!(accepts(&outcome_only));
-        for transcript in [json!("legacy flat text"), Value::Null] {
-            let mut legacy = original.clone();
-            legacy["version"] = json!(2);
-            legacy["text"]["transcript"] = transcript;
-            assert!(accepts(&legacy));
-        }
+        outcome_only.as_object_mut().unwrap().remove("outcome");
+        assert!(!accepts(&outcome_only));
+
+        let mut audio_only = original.clone();
+        audio_only.as_object_mut().unwrap().remove("text");
+        audio_only.as_object_mut().unwrap().remove("outcome");
+        audio_only["audio"] = json!({
+            "artifact_id": "60000000-0000-4000-8000-000000000001",
+            "length": 1,
+            "sha256": "0".repeat(64),
+            "media_type": "audio/mp4",
+        });
+        assert!(accepts(&audio_only));
     }
 }

@@ -265,8 +265,9 @@ unchanged. No body, segment, speaker, timing or amount content enters activity/g
 
 The Operations decoder-ceiling header is validated independently of manifest
 content. A missing ceiling does not mean support for3. Removing V3 qualification
-must stop a frozen V3 dispatch, not rewrite it as V2; old V1/V2 frozen events
-continue with their declared version ceiling. Neither the proof's claims nor the
+must stop a frozen V3 dispatch, not rewrite it as V2. A higher-capability decoder
+can still send frozen V1/V2 bytes unchanged; its capability header does not change
+the event's version. Neither the proof's claims nor the
 upload-request body gains transcript content or a new version field.
 
 The receiver retains these values only in the original digest-bound manifest.
