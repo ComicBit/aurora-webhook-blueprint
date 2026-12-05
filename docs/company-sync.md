@@ -1,11 +1,104 @@
-# Enterprise Company Sync receiver contracts
+# Company Sync V2: payload, identity and onboarding
 
-The `enterprise_local_v1` profile is **synthetic integration only**. Do not
-enroll customers or forward real recordings under its public fixture keys.
-Unreleased source also supports explicitly configured Operations staging and
-production profiles. Production source capability is not destination, media
-consent or activation approval. Source conformance does not prove native
-interoperability. Consumer `POST /webhooks/aurora` is unchanged.
+For company onboarding, use the Operations trust profile with an explicitly
+qualified V2 receiver. Start with the [captured-and-sanitized V2 body](../examples/company-sync/manifest-v2.json)
+and its [readable conversation, identity and database walkthrough](../examples/company-sync/README.md).
+The body contains meeting data; verified uploader identity arrives in a separate
+signed upload proof and is joined in your own SQLite inbox.
+
+**Keep the versions distinct:** manifest `version: 2` adds reported timing and
+optional won-only money. Routes remain `/v1/enterprise`, the configuration profile
+remains `enterprise_operations_v1`, and the JWT claim is still `v: 1`.
+Do not invent `/v2/enterprise` or rename the profile. Legacy manifest V1 remains
+supported for already frozen or non-qualified events.
+
+The `enterprise_local_v1` profile and its public keys are **synthetic lab only**,
+not company identity or permission to enroll customer recordings. Operations
+staging and production use separate authenticated offline pins and inboxes.
+Source support and a staging delivery do not approve production use. Consumer
+`POST /webhooks/aurora` is a different body/authentication contract.
+
+## Company onboarding checklist
+
+1. **Agree on custody and destination.** Approve who owns the inbox, which meeting
+   content/audio may be sent, retention and deletion. Keep a literal loopback
+   listener behind the company's approved private HTTPS/VPN destination. Agree on
+   the exact base URL; do not use the Operations issuer as a media receiver.
+2. **Obtain authenticated receiver authority.** Your Operations administrator must
+   resolve the exact environment, organization and receiver IDs and provide the
+   upload key ID, raw Ed25519 public key and independently authenticated SHA-256
+   fingerprint. Public examples and discovered URLs are not a trust bootstrap.
+   Never obtain issuer signing keys or WorkOS credentials for this receiver.
+3. **Build current source and prepare a separate inbox.** Use the README's Rust
+   toolchain, `cargo build --release --locked`, `consumer_enabled: false`,
+   `destinations: []`, finite bounds and explicit
+   `enterprise_operations_v1.environment: "staging"` or separately approved
+   `"production"`. The profile's `settings` must contain the agreed IDs, limits
+   and verified public upload pins; see [Operations admission](#operations-profile-admission).
+   Review `plan`, then `apply --approve` offline with the listener stopped.
+   Do not copy a consumer, fixture or staging database into production.
+4. **Qualify this receiver for manifest V2.** Operations must advertise
+   `receiver.manifestVersion: 2` for this exact environment/org/receiver. The app
+   must disclose that destination/content and freeze new V2 events accordingly.
+   An absent version is V1. Do not upgrade an old queued V1 event or guess a new URL.
+5. **Verify one consented controlled delivery.** Confirm the app's selected
+   destination and policy, obtain fresh authorization and correlate a new exact
+   session/event. Inspect only the approved event; verify original raw bytes and
+   digest, completed receipt and stored signed uploader. A healthy endpoint or
+   anonymous 401 alone is not authenticated phone delivery proof.
+6. **Use verified storage, not transcript identity.** Join receipt to session on
+   all three tenant/session keys. Test audio/chunk/resume and any required
+   won-with-amount path separately; a text or won-without-amount success does not
+   qualify them. Production acceptance is a separate gate.
+
+The [storage example](../examples/company-sync/stored-rows.json) shows the exact
+column names. `enterprise_sessions.user_id` comes from the signed proof, not the
+body, email, speaker, original company requester or device. Multiple employees
+produce distinct uploader UUIDs. Your receiver needs only the public verification
+pins, not access to the identity provider or an online employee lookup.
+
+## What the app actually sends as text
+
+`text.transcript` is a plain string. The current Business sender sorts finalized
+transcript blocks by recording position and joins their text with `\n`. The
+[real-capture derivative](../examples/company-sync/README.md#the-json-body) shows
+11 such blocks and a multiline summary. It does not expose structured speaker
+IDs, names or turn timestamps; a line is not guaranteed to identify one speaker.
+Do not manufacture diarization data or infer uploader identity from dialogue.
+
+The current Business encoder has **no title field**. It includes a finalized,
+available summary as `text.summary` and finalized action items as an array of
+`{text, completed}`. Missing values are omitted, not invented. The capture-derived
+example includes a summary but no actions, title or amount. The receiver's legacy
+acceptance of `text.title` does not mean this app sends it. Consumer webhook
+metadata/speaker arrays must not be mixed into this manifest.
+
+## From HTTP authentication to a database user
+
+Operations authenticates the signed-in employee and issues a short-lived proof
+bound to this receiver and the exact manifest hash. The phone sends the body and
+proof directly to the private receiver; it does not place WorkOS access tokens,
+`user_id` or an email inside the body. The receiver verifies the signature and
+claims before it creates or updates the session and receipt in one transaction.
+A claimed body `user_id` is rejected, not trusted.
+
+- [`manifest-v2.json`](../examples/company-sync/manifest-v2.json): captured and
+  sanitized meeting body, formatted for reading.
+- [`verified-context.json`](../examples/company-sync/verified-context.json):
+  de-identified decoded claim subset, **not a JWT**. Its `manifest_sha256` hashes
+  the exact formatted example-file bytes.
+- [`stored-rows.json`](../examples/company-sync/stored-rows.json): selected
+  `enterprise_sessions` and `enterprise_receipts` columns, plus the expected
+  read-only projection. The original manifest is a BLOB, not a separate user row.
+- [The worked join](../examples/company-sync/README.md#how-that-lands-in-sqlite):
+  select the exact completed, retained event and its verified uploader.
+
+A receipt stores session/event/revision, digest, raw manifest, outcome and transfer
+metadata. Timing and optional money remain inside that manifest; the existing
+projection reads them without a new schema. Later content and outcome revisions
+are independent. Do not carry an old amount forward when a new explicit outcome
+omits it. Offline `enterprise-export` emits original `manifest.json` plus separate
+verified `receipt.json`; an HTTP upload receipt alone does not echo the user.
 
 ## Upload proof
 
@@ -13,12 +106,12 @@ Each request sends one `Authorization: Bearer <JWT>` header. The credential is
 compact JWS (RFC 7515/7519), using unpadded base64url and Ed25519 (`alg: EdDSA`,
 RFC 8037). Sign the ASCII `encoded_header.encoded_payload`; the final
 component encodes the 64-byte signature. The protected header contains
-exactly `alg`, `typ: aurora-upload-local+jwt`, and `kid`. Select the raw 32-byte
-Ed25519 public key by case-sensitive `kid` from the operator's configured map.
-No inline keys, URLs, or negotiated algorithms. This is not a WorkOS token.
+exactly `alg`, `typ: aurora-upload+jwt`, and `kid` for Operations. Select the raw
+32-byte Ed25519 public key by case-sensitive `kid` from the operator's configured
+map. No inline keys, URLs, or negotiated algorithms. This is not a WorkOS token.
 
-Claims are exactly `v` (integer `1`), `iss` (`https://issuer.example.test/aurora`),
-`aud` (`aurora-company-sync-local`), `org_id`, `receiver_id`, `user_id`,
+Claims are exactly `v` (integer `1`), `iss` (the configured environment's Operations
+issuer), `aud` (its fixed audience), `org_id`, `receiver_id`, `user_id`,
 `session_id`, `event_id`, `manifest_sha256`, `scopes`, `jti`, `iat`, `nbf`,
 `exp`. Times are Unix seconds: `iat <= nbf < exp`, `exp - iat <= 300`,
 `iat` and `nbf` at most 30 seconds ahead of verifier UTC, and `now < exp`
@@ -60,11 +153,13 @@ Bodyless operations require an empty body.
 | `PUT /events/{event_id}/audio/{artifact_id}/chunks/{index}` | `application/octet-stream`, exact chunk bytes; `x-aurora-chunk-sha256` required | `200`, receipt JSON after fsync and commit or matching retry |
 | `POST /events/{event_id}/finalize` | empty | `200` complete (including repeat); receipt JSON after durable publication |
 
-The legacy manifest requires `version: 1`, `session_id`, `event_id` and `revision`
-(positive signed 32-bit). Both versions include at least one of:
+Manifest V2 requires `version: 2`, `session_id`, `event_id`, `revision` (positive
+signed 32-bit) and `recorded_duration_ms`. Legacy V1 has `version: 1` and no V2
+timing or money fields. Both versions include at least one of:
 
-- `text`: an object with optional string `title`, `transcript`, `summary`,
-  or `action_items` array of `{text, completed}`.
+- `text`: an object with optional `transcript`, `summary` strings or `action_items`
+  array of `{text, completed}`. The receiver also accepts legacy `title`; the
+  current Business sender does not emit it.
 - `audio`: `artifact_id`, positive byte `length`, `sha256`, and `media_type`
   (`audio/mp4`, `audio/m4a`, `audio/aac`, `audio/mpeg`, `audio/wav`,
   `audio/x-wav`, `audio/ogg`, `audio/flac`, `audio/webm`).
@@ -80,13 +175,18 @@ meeting, sale, or participant consent.
 
 ### Qualified manifest v2: sender, timing and optional sale amount
 
-The [synthetic v2 manifest](../fixtures/enterprise-local/manifest-v2.json) follows
-the phone's supported text shape (`transcript`, `summary`, `action_items`; no
-`title`), with sorted keys, compact UTF-8 bytes and no terminal newline. These
-are synthetic fixed values, not bytes captured from a real phone, a token or a
-customer record. Hash the exact file bytes for this example; never re-encode
-an already frozen native event. Uploader identity is still the verified proof's
-`org_id` and `user_id`, never a field in this manifest.
+The [captured-and-sanitized V2 manifest](../examples/company-sync/manifest-v2.json)
+shows an actual delivered field layout, a multiline transcript and a summary.
+Its [provenance and changes](../examples/company-sync/README.md#what-was-changed)
+are explicit: wording, identifiers, timestamp and audio digest were replaced,
+and the original field presence/types were preserved. The separate
+[synthetic parser fixture](../fixtures/enterprise-local/manifest-v2.json) also
+illustrates optional won-only amount fields; it is not a captured recording.
+
+Both public files are formatted for reading. The native encoder emits compact,
+sorted UTF-8 bytes. Formatting a real frozen event changes its digest: never
+re-encode it before authentication or retry. Uploader identity is still only the
+verified proof's `org_id` and `user_id`, not a field in the manifest.
 `user_id` is the canonical employee UUID signed by Operations after live identity
 verification. It is not `sub`, an email/name, a device or proof that this employee
 authored the meeting. Ten distinct employees remain ten distinct uploader IDs;
@@ -167,8 +267,14 @@ higher revision.
 
 ## Trust and local fixtures
 
-Use a separate disposable private data directory and loopback or private
-HTTPS. Set `enterprise_local_v1` explicitly. Public keys are configured
+Use a separate disposable private data directory and loopback or private HTTPS.
+
+The local proof uses `typ: aurora-upload-local+jwt`, issuer
+`https://issuer.example.test/aurora` and audience `aurora-company-sync-local`,
+not the Operations tuple. This lab can exercise the wire contract but cannot
+bootstrap a real company.
+
+Set `enterprise_local_v1` explicitly. Public keys are configured
 offline, never fetched from the request. Verify the SHA-256 fingerprints of
 the decoded raw keys out of band. Each key ID must pin distinct raw key
 bytes; do not retain an alias of a retired key. To rotate, apply both
@@ -186,7 +292,7 @@ are `5d27510ba6c96ad52942a3dfe6a581ba9fa71424b4405b35549a2ad775765b09`
 (`fixture-ed25519`) and `6a1d98f5cba6d66a3abed46687b6408a388823e5648dc420e2b15f19a59ee5c0`
 (`fixture-rotation`).
 
-## Operations profile admission (unreleased)
+## Operations profile admission
 
 `enterprise_operations_v1` is mutually exclusive with `enterprise_local_v1`.
 Its required `environment` is explicitly `staging` or `production`; `settings`

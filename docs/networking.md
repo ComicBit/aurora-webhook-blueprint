@@ -72,17 +72,20 @@ service to the public internet. The last mode configured on a port determines
 its exposure. If private delivery fails, diagnose connectivity, do not make
 the receiver public or weaken Aurora's URL validation.
 
-## Enterprise local v1 staging
+## Company Sync V2 private ingress
 
-The opt-in [Enterprise local v1 routes](enterprise-local-v1.md) share the literal
-loopback listener, not the consumer path or its HMAC. Route `/v1/enterprise/`
-over a private, authenticated VPN proxy only. Preserve the request method,
-path, `Authorization`, `Content-Type`, `x-aurora-chunk-sha256`, and exact body;
-disable credential/body logging and transformations. A proxy should allow a
-1 MiB request body and enough time for one complete chunk and durable receipt.
-No one request carries an entire recording. Start with loopback; a successful
-local or private-HTTPS synthetic check does not prove Operations/native
-interoperability. Do not point a real Company Sync setting at this local profile.
+The [Company Sync routes](company-sync.md) use the literal loopback listener, not
+the consumer path or its HMAC. The manifest is V2 but the route namespace stays
+`/v1/enterprise/`. Preserve the method, full path, `Authorization`, `Content-Type`,
+`x-aurora-chunk-sha256` and exact body; disable credential/body logging and body
+transformations. Allow a 1 MiB request body and enough time for a complete chunk
+and durable receipt; no request carries an entire long recording.
+
+For a real company, use the explicit Operations environment and independently
+verified upload public pins with the agreed private base URL. The public
+`enterprise_local_v1` profile is a separate synthetic lab; never point real
+Company Sync at its fixture keys. A local check does not qualify a phone,
+receiver-specific V2 policy, audio resume or production destination.
 
 ## Availability and compatibility checks
 

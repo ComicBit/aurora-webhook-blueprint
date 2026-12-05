@@ -16,15 +16,15 @@ a replacement for raw-body signatures. Preserve exact bytes and signature
 headers through the proxy. A source-accepted `https://…ts.net` URL is not actual
 Aurora device/VPN delivery proof.
 
-Enterprise proof is separate: this source contains a [local fixture profile](enterprise-local-v1.md)
-with Ed25519 verification against offline-pinned public keys, exact tenant and
-receiver binding, immutable verified employee IDs and short-lived,
-manifest-bound replay. Persisted identity authenticates the *uploader*; it
-does not validate unchecked meeting statements, transcripts, a claimed sale,
-or participant consent. The local profile and public fixture must not be
-trusted with real customer data. A production instance is not a WorkOS verifier
-and would not need issuer private keys, WorkOS credentials or an online
-license-seat lookup. Revocation cannot retroactively erase published content.
+[Company Sync](company-sync.md) uses a separate Operations upload proof: pinned
+Ed25519 verification, exact environment/tenant/receiver and manifest digest,
+immutable verified employee UUIDs and short-lived replay binding. The persisted
+identity authenticates the *uploader*, not meeting statements, speaker names,
+a claimed sale or participant consent. The invitation requester is not
+automatically every employee's uploader identity. The separate public local
+fixture profile must never be trusted with customer data. A receiver verifies
+Operations proof, not WorkOS tokens, and needs neither issuer private keys nor
+an online license-seat lookup. Revocation cannot erase already published content.
 
 A prompt cannot guarantee prevention of prompt injection. Keep the default
 `destinations: []` unless a destination is wanted. For processing, prefer

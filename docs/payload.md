@@ -2,9 +2,10 @@
 
 The consumer webhook targets Aurora's `meeting.completed` JSON, schema major 1.
 Reviewed 2026-10-31. All examples are synthetic. The consumer webhook sends no
-audio and does not verify employee identities. The distinct [Enterprise local v1
-protocol](enterprise-local-v1.md) covers proof-bound employee, text, audio and
-sales outcomes and never extends or replaces this schema.
+audio and does not verify employee identities. The distinct [Company Sync V2
+contract](company-sync.md) covers proof-bound uploaders, text, audio and sales
+outcomes; it does not extend or replace this Consumer schema. For company
+onboarding start with the [captured-and-sanitized V2 example](../examples/company-sync/README.md).
 
 ## Envelope and delivery
 

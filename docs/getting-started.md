@@ -5,6 +5,11 @@ destination. **The default makes no model call.** You do not need a model
 account to receive and inspect events. These steps apply to the current Rust
 source unless marked as a tagged binary or historical release.
 
+**Company onboarding:** use [Company Sync V2](company-sync.md) and its
+[capture-derived payload and database examples](../examples/company-sync/README.md).
+The Consumer HMAC/bearer setup below is not Company Sync authentication.
+
+
 ## What you need
 
 - An awake host and a trusted local account. macOS and Linux are the intended
@@ -398,8 +403,9 @@ target/release/aurora-webhook --config "$lab/config.json" enterprise-export \
 when the manifest included audio. Use the receipt, not names in transcripts
 or summaries, for attribution. A trusted local importer can consume this
 private bundle after approval; the receiver never sends Enterprise content to
-an existing consumer folder/agent target. See the [local wire contract](enterprise-local-v1.md)
-for limits, proof refresh and staging restrictions.
+an existing consumer folder/agent target. See the [Company Sync wire guide](company-sync.md)
+for limits, proof refresh and staging restrictions. The local lab is not a
+company account or production trust bootstrap.
 
 ## Operate, delete and recover
 

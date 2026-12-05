@@ -2,6 +2,11 @@
 
 ## Unreleased — Operations trust source conformance
 
+- Added a formatted, de-identified V2 example derived from an owner-supplied app
+  delivery, with multiline transcript/summary rendering and explicit provenance.
+  Company onboarding now explains signed uploader attribution and concrete SQLite
+  rows separately from the meeting body; Consumer and local-lab setup remain distinct.
+
 - Added explicitly qualified manifest v2 with required safe-integer recording
   duration, optional actual capture-start UTC time and optional won-only exact
   amount/currency. V1 remains unchanged and rejects new fields.

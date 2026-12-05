@@ -25,14 +25,17 @@
 ## Take your Aurora notes further
 
 [Aurora](https://auroraisyours.com/) transcribes and summarizes meetings,
-interviews and lectures on your iPhone. No meeting bot, no Aurora account;
-on-device processing works offline after model setup.
+interviews and lectures on your iPhone. No meeting bot. Consumer use needs no
+Aurora account; on-device processing works offline after model setup.
 
 This open-source blueprint is the next part of that workflow: a small,
 self-hosted receiver for the transcripts, summaries and action items you choose
 to export. Start with a private inbox. Add agent processing only when you know
 what you want it to do and where the data may go. **The consumer webhook sends
 no audio.**
+
+**Onboarding a company?** Start with [Company Sync V2 and the actual payload shape](#company-onboarding-company-sync-v2), not the Consumer webhook setup.
+
 
 > **Looking for the app?** Aurora's iPhone beta is available by personal
 > TestFlight invitation. [Join the waitlist](https://auroraisyours.com/#waitlist)
@@ -52,7 +55,121 @@ no audio.**
 
 The default is **inbox-only**. You do not need a model account to get started.
 
-## Get started
+## Company onboarding: Company Sync V2
+
+**What will your company receive?** Start with the
+[formatted V2 manifest](examples/company-sync/manifest-v2.json),
+[the same conversation rendered as lines](examples/company-sync/README.md), and
+[the company setup and wire guide](docs/company-sync.md).
+Consumer webhook setup is separate, below.
+
+This example comes from an **actual 104.741-second app delivery**, sanitized for
+publication: transcript/summary wording, identifiers, capture-start time and
+account values were replaced. The audio digest is redacted and no audio is
+included. Field presence and types, newline structure, duration and `won` outcome
+are preserved. It is a readable derivative, **not the original signed bytes or a
+replayable recording**. It has a summary, but no title, action items or sale amount.
+
+<details>
+<summary>Show the full, formatted captured-and-sanitized V2 manifest</summary>
+
+```json
+{
+  "audio": {
+    "artifact_id": "60000000-0000-4000-8000-000000000001",
+    "length": 1377061,
+    "media_type": "audio/mp4",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "event_id": "40000000-0000-4000-8000-000000000001",
+  "outcome": "won",
+  "recorded_duration_ms": 104741,
+  "recording_started_at_ms": 1760000000000,
+  "revision": 1,
+  "session_id": "30000000-0000-4000-8000-000000000001",
+  "text": {
+    "summary": "TL;DR: The team describes a hands-on culture built around careful production, shared ownership and practical decision-making.\n\n• Small components are assembled and inspected before reaching the main production area.\n• Recruitment spans engineering, operations and support across several locations.\n• People can contribute to manufacturing and testing work across team boundaries.\n• Earlier prototypes are displayed to help colleagues discuss lessons from past work.",
+    "transcript": "Hello.\nAlex, how are you?\nDoing well, thanks, Sam.\nI'm glad we could visit today. I want to understand the working culture here: how people make decisions, how the teams collaborate, and what keeps the work interesting. Shall we take a look?\nYes, let's head inside.\nGreat, let's go.\nThe benches on the left are where we assemble and inspect small components before they reach the main production area. Farther down the building, the team is preparing the next batch for testing. Reliable results come from careful work at every step, not from one final inspection. We are hiring across engineering, operations and support, with teams in several locations. Someone joining us could spend the morning solving a manufacturing problem and the afternoon helping another team improve a test procedure. That variety matters: people can understand the whole product instead of seeing only their own task.\nHow do you keep that sense of ownership as the company grows?\nWe try to keep decisions close to the people doing the work. If a process adds paperwork but doesn't help quality or safety, we ask whether it needs to exist. Growth requires coordination, but it doesn't have to make every useful decision slow.\nIs this the entrance the team uses each morning?\nYes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too."
+  },
+  "version": 2
+}
+```
+
+</details>
+
+<details>
+<summary>Read the transcript string as multiple lines</summary>
+
+```text
+Hello.
+Alex, how are you?
+Doing well, thanks, Sam.
+I'm glad we could visit today. I want to understand the working culture here: how people make decisions, how the teams collaborate, and what keeps the work interesting. Shall we take a look?
+Yes, let's head inside.
+Great, let's go.
+The benches on the left are where we assemble and inspect small components before they reach the main production area. Farther down the building, the team is preparing the next batch for testing. Reliable results come from careful work at every step, not from one final inspection. We are hiring across engineering, operations and support, with teams in several locations. Someone joining us could spend the morning solving a manufacturing problem and the afternoon helping another team improve a test procedure. That variety matters: people can understand the whole product instead of seeing only their own task.
+How do you keep that sense of ownership as the company grows?
+We try to keep decisions close to the people doing the work. If a process adds paperwork but doesn't help quality or safety, we ask whether it needs to exist. Growth requires coordination, but it doesn't have to make every useful decision slow.
+Is this the entrance the team uses each morning?
+Yes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too.
+```
+
+</details>
+
+### Title, summary and speakers
+
+- **Title:** the current Business sender does not include one. Do not copy the
+  Consumer webhook's title field into this contract.
+- **Summary:** sent as `text.summary` when finalized and available. Action items
+  can also be sent as `text.action_items`: objects with `text` and `completed`.
+  Neither is fabricated when absent; this capture has a summary and no action items.
+- **Conversation:** `text.transcript` is one string with `\n` line breaks between
+  finalized transcript blocks. Multiple people can speak, but the current Business
+  export does **not** carry structured speaker IDs, names or turn timestamps.
+  One block is not guaranteed to be one speaker turn. Speaker names in text are
+  not authenticated user identities.
+- **Sale:** `won` without `sale_amount` means won with an unspecified amount,
+  not zero. Optional amount/currency fields are explained in the guide; this
+  real-capture example does not invent them.
+
+### Which authenticated user lands in your database?
+
+The manifest is the meeting body; user authentication is separate:
+
+1. The signed-in app obtains an Operations-issued, short-lived upload proof for
+   the exact organization, receiver, session, event and raw manifest digest.
+2. The phone sends that proof in the HTTP `Authorization` header directly to
+   your private receiver. It does **not** send its WorkOS access token there.
+3. The receiver verifies the signature against your offline-pinned public upload
+   key, plus environment, audience, tenant, receiver, expiry, scopes and digest.
+4. Only then does it store the proof's `org_id` and `user_id` in
+   `enterprise_sessions`. `enterprise_receipts` holds each event and its exact
+   manifest BLOB, joined on `(org_id, receiver_id, session_id)`.
+
+See the [decoded identity example](examples/company-sync/verified-context.json)
+and [concrete SQLite rows](examples/company-sync/stored-rows.json), with the
+[step-by-step body-to-user join](examples/company-sync/README.md#how-that-lands-in-sqlite).
+These use replaced demonstration IDs, not real account data. Ten employees with
+ten signed UUIDs remain ten uploaders; the company invitation requester, a name
+in the transcript or the workstation owner is not automatically the uploader.
+`user_id` is not a manifest field and cannot be supplied by meeting text.
+
+### Connect a company, not a local fixture
+
+Use the [Company Sync V2 onboarding checklist](docs/company-sync.md#company-onboarding-checklist)
+with your Operations administrator: approve the private destination, obtain the
+exact org/receiver and authenticated public upload pins, configure a separately
+bound inbox, then qualify V2 for that receiver and verify a consented first delivery.
+Use current source for V2; old tagged previews are not a V2 upgrade path by themselves.
+
+Manifest `version: 2` does **not** rename `/v1/enterprise`,
+`enterprise_operations_v1` or upload-proof claim `v: 1`. Those are separate
+contracts. The public `enterprise_local_v1` keys are only a disposable synthetic
+lab, **not company onboarding credentials**. Existing legacy V1 events retain
+their original bytes; V2 requires receiver-specific qualification and disclosure.
+Production destination/media approval and verification remain separate.
+
+## Consumer webhook setup
 
 ### Let your coding agent help
 
@@ -114,28 +231,6 @@ Existing [v0.1.0 downloads](https://github.com/ComicBit/aurora-webhook-blueprint
 are the earlier Go receiver. Do not mix their configuration or commands;
 [migrate retained history explicitly](docs/getting-started.md#migrate-from-the-go-010-inbox).
 
-### Enterprise Company Sync (local integration only)
-
-Rust 0.3.0 also has a separate, opt-in [Enterprise local v1 receiver](docs/enterprise-local-v1.md).
-It verifies a signed employee UUID locally and supports resumable audio,
-notes and a sales outcome. It does not send data to Aurora servers or run
-destinations automatically. The local signer and examples are synthetic:
-**do not use this adapter with customer recordings** until the Operations API
-and native clients have a frozen, staging-verified contract. Tagged v0.2.1
-binaries do not contain this adapter. [Back up and upgrade schema v1 offline](docs/getting-started.md#upgrade-a-rust-schema-v1-inbox).
-
-Unreleased source supports explicitly configured Operations staging and production
-profiles with authenticated offline pins and fresh, separately bound inboxes.
-Source capability does not approve a production destination, customer media,
-activation or native interoperability. See the
-[Operations admission requirements](docs/enterprise-local-v1.md#operations-profile-admission-unreleased).
-
-The [qualified v2 sample](fixtures/enterprise-local/manifest-v2.json) adds reported
-recording duration/start time and optional won-only amount/currency. Sender
-attribution comes only from signed organization/employee claims; the
-[verified-user projection](scripts/enterprise-projection.sql) keeps latest
-text/audio and outcome/amount separate. V2 requires receiver-specific policy
-qualification and fresh disclosure; strict legacy receivers remain v1.
 
 ## How it works
 
@@ -180,7 +275,7 @@ offline transport, and prompt instructions are not a security boundary. Read
 | Set up private HTTPS with my VPN or Tailscale | [Private networking](docs/networking.md) |
 | Choose an agent operation and review its authority | [Agent guide](docs/agents.md) |
 | Understand the event fields and their limits | [Payload contract](docs/payload.md) |
-| Try the local Enterprise protocol or inspect its wire contract | [Enterprise local v1](docs/enterprise-local-v1.md) |
+| Onboard a company and understand V2 payloads, authenticated users and storage | [Company Sync V2](docs/company-sync.md) |
 | Plan storage, consent, deletion and recovery | [Security and operations](docs/security.md) |
 | Check what has actually been exercised | [Verification evidence](docs/verification.md) |
 

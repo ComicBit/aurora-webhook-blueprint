@@ -1,0 +1,19 @@
+{
+  "audio": {
+    "artifact_id": "60000000-0000-4000-8000-000000000001",
+    "length": 1377061,
+    "media_type": "audio/mp4",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "event_id": "40000000-0000-4000-8000-000000000001",
+  "outcome": "won",
+  "recorded_duration_ms": 104741,
+  "recording_started_at_ms": 1760000000000,
+  "revision": 1,
+  "session_id": "30000000-0000-4000-8000-000000000001",
+  "text": {
+    "summary": "TL;DR: The team describes a hands-on culture built around careful production, shared ownership and practical decision-making.\n\n• Small components are assembled and inspected before reaching the main production area.\n• Recruitment spans engineering, operations and support across several locations.\n• People can contribute to manufacturing and testing work across team boundaries.\n• Earlier prototypes are displayed to help colleagues discuss lessons from past work.",
+    "transcript": "Hello.\nAlex, how are you?\nDoing well, thanks, Sam.\nI'm glad we could visit today. I want to understand the working culture here: how people make decisions, how the teams collaborate, and what keeps the work interesting. Shall we take a look?\nYes, let's head inside.\nGreat, let's go.\nThe benches on the left are where we assemble and inspect small components before they reach the main production area. Farther down the building, the team is preparing the next batch for testing. Reliable results come from careful work at every step, not from one final inspection. We are hiring across engineering, operations and support, with teams in several locations. Someone joining us could spend the morning solving a manufacturing problem and the afternoon helping another team improve a test procedure. That variety matters: people can understand the whole product instead of seeing only their own task.\nHow do you keep that sense of ownership as the company grows?\nWe try to keep decisions close to the people doing the work. If a process adds paperwork but doesn't help quality or safety, we ask whether it needs to exist. Growth requires coordination, but it doesn't have to make every useful decision slow.\nIs this the entrance the team uses each morning?\nYes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too."
+  },
+  "version": 2
+}
