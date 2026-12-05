@@ -23,21 +23,30 @@ field layout, and it is **not the original signed payload**.
 
 Open [the formatted manifest](manifest-v2.json). It includes `text.transcript`
 and `text.summary`. The transcript is **one JSON string**, not an array of turns.
-JSON represents its line breaks as `\n`; the same string rendered as lines is:
+JSON represents its line breaks as `\n`; below, each text block wraps for reading.
+These paragraph breaks do not introduce speaker metadata:
 
-```text
-Hello.
-Alex, how are you?
-Doing well, thanks, Sam.
-I'm glad we could visit today. I want to understand the working culture here: how people make decisions, how the teams collaborate, and what keeps the work interesting. Shall we take a look?
-Yes, let's head inside.
-Great, let's go.
-The benches on the left are where we assemble and inspect small components before they reach the main production area. Farther down the building, the team is preparing the next batch for testing. Reliable results come from careful work at every step, not from one final inspection. We are hiring across engineering, operations and support, with teams in several locations. Someone joining us could spend the morning solving a manufacturing problem and the afternoon helping another team improve a test procedure. That variety matters: people can understand the whole product instead of seeing only their own task.
-How do you keep that sense of ownership as the company grows?
-We try to keep decisions close to the people doing the work. If a process adds paperwork but doesn't help quality or safety, we ask whether it needs to exist. Growth requires coordination, but it doesn't have to make every useful decision slow.
-Is this the entrance the team uses each morning?
-Yes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too.
-```
+> Hello.
+>
+> Alex, how are you?
+>
+> Doing well, thanks, Sam.
+>
+> I'm glad we could visit today. I want to understand the working culture here: how people make decisions, how the teams collaborate, and what keeps the work interesting. Shall we take a look?
+>
+> Yes, let's head inside.
+>
+> Great, let's go.
+>
+> The benches on the left are where we assemble and inspect small components before they reach the main production area. Farther down the building, the team is preparing the next batch for testing. Reliable results come from careful work at every step, not from one final inspection. We are hiring across engineering, operations and support, with teams in several locations. Someone joining us could spend the morning solving a manufacturing problem and the afternoon helping another team improve a test procedure. That variety matters: people can understand the whole product instead of seeing only their own task.
+>
+> How do you keep that sense of ownership as the company grows?
+>
+> We try to keep decisions close to the people doing the work. If a process adds paperwork but doesn't help quality or safety, we ask whether it needs to exist. Growth requires coordination, but it doesn't have to make every useful decision slow.
+>
+> Is this the entrance the team uses each morning?
+>
+> Yes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too.
 
 This was a conversational recording, but the Business sender joins finalized
 transcript blocks with newlines and does **not** export structured speaker IDs,
