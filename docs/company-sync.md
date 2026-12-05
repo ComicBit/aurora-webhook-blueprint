@@ -1,16 +1,17 @@
-# Company Sync V2: payload, identity and onboarding
+# Company Sync: structured transcripts, identity and onboarding
 
-For company onboarding, use the Operations trust profile with an explicitly
-qualified V2 receiver. Start with the [captured-and-sanitized V2 body](../examples/company-sync/manifest-v2.json)
-and its [readable conversation, identity and database walkthrough](../examples/company-sync/README.md).
-The body contains meeting data; verified uploader identity arrives in a separate
-signed upload proof and is joined in your own SQLite inbox.
+Company Sync V3 preserves canonical transcript segments, speaker references and
+exact recording-relative time coordinates. Start with the
+[formatted V3 contract example](../examples/company-sync/manifest-v3.json) and
+[its timing/speaker walkthrough](../examples/company-sync/README-v3.md). This is
+source support requiring explicit receiver qualification, not installed/live V3
+delivery proof. The separate [captured-and-sanitized V2 body](../examples/company-sync/manifest-v2.json)
+and [database walkthrough](../examples/company-sync/README.md) document compatibility.
 
-**Keep the versions distinct:** manifest `version: 2` adds reported timing and
-optional won-only money. Routes remain `/v1/enterprise`, the configuration profile
-remains `enterprise_operations_v1`, and the JWT claim is still `v: 1`.
-Do not invent `/v2/enterprise` or rename the profile. Legacy manifest V1 remains
-supported for already frozen or non-qualified events.
+**Keep versions distinct:** V2 adds reported recording timing and optional money;
+V3 changes transcript content to a structured object. Routes remain
+`/v1/enterprise`, configuration is `enterprise_operations_v1`, JWT claim is `v: 1`.
+Do not rename routes/profile or rewrite frozen V1/V2 events.
 
 The `enterprise_local_v1` profile and its public keys are **synthetic lab only**,
 not company identity or permission to enroll customer recordings. Operations
@@ -37,10 +38,15 @@ Source support and a staging delivery do not approve production use. Consumer
    and verified public upload pins; see [Operations admission](#operations-profile-admission).
    Review `plan`, then `apply --approve` offline with the listener stopped.
    Do not copy a consumer, fixture or staging database into production.
-4. **Qualify this receiver for manifest V2.** Operations must advertise
-   `receiver.manifestVersion: 2` for this exact environment/org/receiver. The app
-   must disclose that destination/content and freeze new V2 events accordingly.
-   An absent version is V1. Do not upgrade an old queued V1 event or guess a new URL.
+4. **Qualify this receiver for the intended version.** Operations must advertise
+   the exact environment/org/receiver as `receiver.manifestVersion: 3` for V3,
+   separately from qualification for2. Default absent version remains1. The app
+   must disclose and freeze the selected destination/version for a new event.
+   Recheck eligibility at dispatch; do not upgrade or downgrade an old frozen event.
+   Operations policy/grant requests declare decoder support with
+   `X-Aurora-Manifest-Max-Version: 1`, `2` or `3`. Omission retains a ceiling of2
+   for legacy clients. V3 requires both declared decoder3 and explicit V3 tuple
+   qualification. This header belongs to Operations requests, not receiver uploads.
 5. **Verify one consented controlled delivery.** Confirm the app's selected
    destination and policy, obtain fresh authorization and correlate a new exact
    session/event. Inspect only the approved event; verify original raw bytes and
@@ -57,21 +63,45 @@ body, email, speaker, original company requester or device. Multiple employees
 produce distinct uploader UUIDs. Your receiver needs only the public verification
 pins, not access to the identity provider or an online employee lookup.
 
-## What the app actually sends as text
+## What the app sends as text
 
-`text.transcript` is a plain string. The current Business sender sorts finalized
-transcript blocks by recording position and joins their text with `\n`. The
+Manifest V3 uses a structured `text.transcript` object. The
+[V3 timing/speaker example](../examples/company-sync/README-v3.md) explains the
+canonical 16,000 Hz session-relative timebase and shows exact source coordinates.
+
+- `sample_rate_hz` is exactly `16000`; `recording_samples` is the canonical closed
+  extent, a positive safe integer. `recorded_duration_ms` equals integer-floor
+  `recording_samples / 16`.
+- `segments` is nonempty when transcript is present. Each entry contains unique
+  canonical UUID `id`, integer `start_sample`/`end_sample`, exact string `text`, and
+  optional actual stable `speaker_id`. Preserve whitespace and embedded newlines.
+- Segments are ordered `(start_sample, UUID)` with
+  `0 <= start_sample < end_sample <= recording_samples`. Overlap across independent
+  tracks and positive sub-millisecond spans are retained, not rounded away.
+- Speaker references are opaque recording-local values, 1–256 UTF-8 bytes with
+  no control characters or edge whitespace. Native export omits provisional,
+  unknown, missing or mismatched assignments. Neither source text nor a guessed
+  numbered person is identity evidence. No duplicate flat text/name registry is sent.
+- V3 transcript null/string, empty arrays, positional objects, duplicate/unknown
+  keys, malformed UUIDs, repeated IDs and inconsistent time bounds are rejected.
+  The existing 1 MiB raw-manifest body bound remains.
+
+To render offsets, divide samples by 16,000 for seconds or by 16 for milliseconds;
+keep integer samples as authoritative. Recording-start UTC, when known, is a
+separate reported value. V3 cannot recover lost metadata in an old flat export.
+
+V1/V2 retain their original plain-string transcript and null semantics. Their
 [real-capture derivative](../examples/company-sync/README.md#the-json-body) shows
-11 such blocks and a multiline summary. It does not expose structured speaker
-IDs, names or turn timestamps; a line is not guaranteed to identify one speaker.
-Do not manufacture diarization data or infer uploader identity from dialogue.
+11 newline-joined text blocks and a multiline summary, not structured diarization.
+Do not treat each line as a speaker turn or attach fabricated segment timing.
 
-The current Business encoder has **no title field**. It includes a finalized,
+The native Business encoder still has **no title field**. It includes a finalized,
 available summary as `text.summary` and finalized action items as an array of
 `{text, completed}`. Missing values are omitted, not invented. The capture-derived
-example includes a summary but no actions, title or amount. The receiver's legacy
-acceptance of `text.title` does not mean this app sends it. Consumer webhook
-metadata/speaker arrays must not be mixed into this manifest.
+V2 example has a summary but no actions, title or amount. Audio-only, outcome-only
+and summary-only V3 events remain valid without a transcript object; no transcript
+is invented for silence. Consumer speaker arrays belong to a separate contract.
+
 
 ## From HTTP authentication to a database user
 
@@ -94,8 +124,9 @@ A claimed body `user_id` is rejected, not trusted.
   select the exact completed, retained event and its verified uploader.
 
 A receipt stores session/event/revision, digest, raw manifest, outcome and transfer
-metadata. Timing and optional money remain inside that manifest; the existing
-projection reads them without a new schema. Later content and outcome revisions
+metadata. Timing, optional money and V3 segments remain inside that manifest; the
+projection recognizes V2/V3 timing and V3 transcript objects without a migration.
+Later content and outcome revisions
 are independent. Do not carry an old amount forward when a new explicit outcome
 omits it. Offline `enterprise-export` emits original `manifest.json` plus separate
 verified `receipt.json`; an HTTP upload receipt alone does not echo the user.
@@ -153,20 +184,21 @@ Bodyless operations require an empty body.
 | `PUT /events/{event_id}/audio/{artifact_id}/chunks/{index}` | `application/octet-stream`, exact chunk bytes; `x-aurora-chunk-sha256` required | `200`, receipt JSON after fsync and commit or matching retry |
 | `POST /events/{event_id}/finalize` | empty | `200` complete (including repeat); receipt JSON after durable publication |
 
-Manifest V2 requires `version: 2`, `session_id`, `event_id`, `revision` (positive
-signed 32-bit) and `recorded_duration_ms`. Legacy V1 has `version: 1` and no V2
-timing or money fields. Both versions include at least one of:
+V2 and V3 require `version`, `session_id`, `event_id`, `revision` (positive signed
+32-bit) and `recorded_duration_ms`. Legacy V1 has no V2 timing or money fields.
+All versions include at least one of:
 
-- `text`: an object with optional `transcript`, `summary` strings or `action_items`
-  array of `{text, completed}`. The receiver also accepts legacy `title`; the
-  current Business sender does not emit it.
+- `text`: optional `transcript` (string for V1/V2; the strict object described
+  above for V3), `summary` string, or `action_items` array of `{text, completed}`.
+  The receiver accepts legacy `title`; the native Business sender does not emit it.
 - `audio`: `artifact_id`, positive byte `length`, `sha256`, and `media_type`
   (`audio/mp4`, `audio/m4a`, `audio/aac`, `audio/mpeg`, `audio/wav`,
   `audio/x-wav`, `audio/ogg`, `audio/flac`, `audio/webm`).
 - `outcome`: `won`, `not_won`, `unknown` or `skipped`. Only `won` is a sale.
 
-Unrecognized fields are rejected. A `null` optional field counts as absent
-but still contributes raw bytes to the digest. A new revision has a new event
+Unrecognized fields are rejected. Legacy optional null values count as absent,
+but V3 transcript/segments/speaker fields cannot be null. All raw bytes still
+contribute to the digest. A new revision has a new event
 UUID and strictly greater revision for the same employee/session. Finalize or
 let the preceding incomplete event expire before admitting a newer revision.
 Omission means no update; an outcome-only revision does not erase prior text
@@ -222,14 +254,20 @@ leaves the previous outcome/amount unchanged. Preserve canonical timing across
 corrections. Exact event replay retains identical bytes and digest; stale or
 cross-employee revisions still conflict.
 
-**Compatibility is opt-in, not discovery.** Old strict receivers reject v2.
-Operations' receiver-specific policy/grant `receiver.manifestVersion` is `1`
-when absent, or exactly `1|2`; only an explicitly qualified environment/org/
-receiver may advertise `2`. Freeze format and bytes after fresh receiver-specific
-disclosure, recheck v2 eligibility at every dispatch, and never silently downgrade,
-upgrade or rewrite a queued event. V1 retries remain v1. JWT claim `v: 1`, its
-300-second trust/replay limits, existing scopes, routes and receipt shape do not
-change. No timing, amount or manifest body is sent to Business activity/grant APIs.
+**Compatibility is opt-in, not discovery.** Old strict receivers reject new
+versions. Policy/grant `receiver.manifestVersion` is1 when absent or exactly
+1,2,3 when explicitly supported. V3 requires its own exact environment/org/receiver
+qualification, not an automatic promotion of the V2 tuple. Freeze bytes and
+destination/version after fresh disclosure, and recheck eligibility at dispatch.
+Never silently downgrade, upgrade or rewrite a queued event. V1/V2 retries remain
+unchanged. JWT claim `v: 1`, its 300-second limits, scopes/routes/receipts are
+unchanged. No body, segment, speaker, timing or amount content enters activity/grant requests.
+
+The Operations decoder-ceiling header is validated independently of manifest
+content. A missing ceiling does not mean support for3. Removing V3 qualification
+must stop a frozen V3 dispatch, not rewrite it as V2; old V1/V2 frozen events
+continue with their declared version ceiling. Neither the proof's claims nor the
+upload-request body gains transcript content or a new version field.
 
 The receiver retains these values only in the original digest-bound manifest.
 Expiry/deletion clears that payload; there is no separate retained timing/money

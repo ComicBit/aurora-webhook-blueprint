@@ -579,10 +579,25 @@ fn operations_conformance_refuses_local_legacy_consumer_and_orphan_store_adoptio
 
 #[tokio::test]
 async fn operations_conformance_v2_keeps_digest_scope_tenant_and_identity_binding() {
+    versioned_manifest_conformance(include_bytes!(
+        "../fixtures/enterprise-local/manifest-v2.json"
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn operations_conformance_v3_keeps_digest_scope_tenant_and_identity_binding() {
+    versioned_manifest_conformance(include_bytes!(
+        "../fixtures/enterprise-local/manifest-v3.json"
+    ))
+    .await;
+}
+
+async fn versioned_manifest_conformance(raw: &[u8]) {
     let pack = pack();
     let key = Ed25519KeyPair::from_seed_unchecked(&[95; 32]).unwrap();
     let header = r#"{"alg":"EdDSA","typ":"aurora-upload+jwt","kid":"v2-test-only"}"#;
-    let raw = include_bytes!("../fixtures/enterprise-local/manifest-v2.json").to_vec();
+    let raw = raw.to_vec();
     for (snapshot, proof) in [
         ("staging_overlap", "staging-old"),
         ("production_overlap", "production-old"),

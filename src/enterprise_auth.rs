@@ -6,6 +6,8 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeMap, fmt, marker::PhantomData};
 
+mod transcript;
+
 pub(crate) const CHUNK_SIZE: usize = 1 << 20;
 pub(crate) const MANIFEST_LIMIT: usize = 1 << 20;
 const TOKEN_LIMIT: usize = 8 << 10;
@@ -496,6 +498,9 @@ impl Manifest {
             serde_json::from_slice(raw).map_err(|_| anyhow!("invalid Enterprise manifest"))?;
         ensure!(
             manifest.valid_metadata()
+                && manifest.text.as_ref().is_none_or(|text| {
+                    text.valid(manifest.version, manifest.recorded_duration_ms)
+                })
                 && valid_uuid(&manifest.session_id)
                 && valid_uuid(&manifest.event_id)
                 && manifest.revision > 0
@@ -516,7 +521,7 @@ impl Manifest {
                     && self.recording_started_at_ms.is_none()
                     && self.sale_amount.is_none()
             }
-            2 => {
+            2 | 3 => {
                 self.recorded_duration_ms
                     .is_some_and(|value| value <= MAX_SAFE_INTEGER)
                     && self
@@ -646,15 +651,25 @@ impl Outcome {
 #[serde(deny_unknown_fields)]
 struct Text {
     title: Option<TextString>,
-    transcript: Option<TextString>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    transcript: Option<transcript::Transcript>,
     summary: Option<TextString>,
     action_items: Option<ActionItems>,
 }
 
 impl Text {
+    fn valid(&self, version: u8, duration_ms: Option<u64>) -> bool {
+        self.transcript
+            .as_ref()
+            .is_none_or(|transcript| transcript.valid(version, duration_ms))
+    }
+
     fn nonempty(&self) -> bool {
         self.title.is_some()
-            || self.transcript.is_some()
+            || self
+                .transcript
+                .as_ref()
+                .is_some_and(|value| !value.is_null())
             || self.summary.is_some()
             || self.action_items.is_some()
     }

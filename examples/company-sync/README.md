@@ -5,6 +5,11 @@ by the app to a qualified staging receiver**. The original manifest's raw SHA-25
 was verified privately before creating this derivative. This is not a fabricated
 field layout, and it is **not the original signed payload**.
 
+**Compatibility capture:** this is V2, not the structured V3 format. See the
+[V3 speaker/timing contract](README-v3.md). Lost source metadata is not inferred
+from this capture or added to it after delivery.
+
+
 ## What was changed
 
 - Transcript and summary wording were rewritten; people, places and company names
@@ -48,11 +53,11 @@ These paragraph breaks do not introduce speaker metadata:
 >
 > Yes. We put earlier prototypes and test hardware along this corridor. Some of them worked, and some taught us what to change. Walking past them is a reminder that progress comes from trying things, checking the result and sharing what we learned. It gives new colleagues a starting point for asking questions, too.
 
-This was a conversational recording, but the Business sender joins finalized
-transcript blocks with newlines and does **not** export structured speaker IDs,
-names or turn timestamps. One line is not guaranteed to equal one speaker turn.
-Names appearing in text are not authenticated identities. Do not invent a
-`speakers` or `turns` array when importing this contract.
+The V2 sender used for this capture joined finalized text blocks with newlines
+and did not export structured speaker references or segment time coordinates.
+One line is not guaranteed to equal one speaker turn. V3 fixes that at the native
+source/contract level; this retained V2 capture is not relabelled or reconstructed.
+Names appearing in text are not authenticated identities.
 
 `summary` is also one string, here with a paragraph, a blank line and bullet lines.
 The current Business sender has no title field. It includes a finalized summary
@@ -150,7 +155,7 @@ The manifest is V2. The `/v1/enterprise` route namespace, the
 `enterprise_operations_v1` trust-profile name and JWT claim `v: 1` remain unchanged:
 those are separate versioned contracts, not reasons to rename the URL or config.
 
-Follow the [Company Sync V2 guide](../../docs/company-sync.md) for private ingress,
+Follow the [Company Sync guide](../../docs/company-sync.md) for private ingress,
 verified public upload pins, a separately bound inbox, receiver qualification,
 retention and an approved first delivery. Consumer webhooks are a different
 contract and do not provide this verified employee attribution.

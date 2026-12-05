@@ -12,7 +12,7 @@ WITH retained AS (
         PARTITION BY org_id, receiver_id, session_id ORDER BY revision DESC
     ) AS newest FROM retained
     WHERE json_type(payload, '$.text.title') = 'text'
-       OR json_type(payload, '$.text.transcript') = 'text'
+       OR json_type(payload, '$.text.transcript') IN ('text', 'object')
        OR json_type(payload, '$.text.summary') = 'text'
        OR json_type(payload, '$.text.action_items') = 'array'
 ), recordings AS (
@@ -33,7 +33,7 @@ WITH retained AS (
            json_extract(payload, '$.recording_started_at_ms') AS recording_started_at_ms,
            row_number() OVER (
         PARTITION BY org_id, receiver_id, session_id ORDER BY revision DESC
-    ) AS newest FROM retained WHERE json_extract(payload, '$.version') = 2
+    ) AS newest FROM retained WHERE json_extract(payload, '$.version') IN (2, 3)
 )
 SELECT s.org_id, s.receiver_id, s.user_id, s.session_id,
        t.event_id AS text_event_id, a.event_id AS audio_event_id,

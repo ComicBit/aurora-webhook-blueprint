@@ -1718,4 +1718,108 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn v3_exact_structured_transcript_survives_restart_export_and_erasure() {
+        let fixture = Fixture::new(1 << 20);
+        let raw = Bytes::from_static(include_bytes!(
+            "../fixtures/enterprise-local/manifest-v3.json"
+        ));
+        let value: Value = serde_json::from_slice(&raw).unwrap();
+        let upload = Upload {
+            user: 1,
+            event: value["event_id"].as_str().unwrap().into(),
+            session: value["session_id"].as_str().unwrap().into(),
+            raw,
+        };
+        let mut store = fixture.store();
+        let receipt = store
+            .execute(upload.admit(), fixture.proof(&upload, 5000, 100), 100)
+            .unwrap();
+        assert_eq!(receipt.state, State::Complete);
+        drop(store);
+
+        let mut store = fixture.store();
+        let replay = store
+            .execute(upload.admit(), fixture.proof(&upload, 5000, 100), 101)
+            .unwrap();
+        assert!(!replay.admitted);
+        let retained: Vec<u8> = store
+            .db
+            .query_row(
+                "SELECT manifest FROM enterprise_receipts WHERE event_id=?1",
+                [&upload.event],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(retained.as_slice(), upload.raw.as_ref());
+        let projection: (String, Option<String>, i64, i64) = store
+            .db
+            .prepare(include_str!("../scripts/enterprise-projection.sql"))
+            .unwrap()
+            .query_row(rusqlite::named_params! {":as_of": 101}, |row| {
+                Ok((
+                    row.get("user_id")?,
+                    row.get("text_event_id")?,
+                    row.get("recorded_duration_ms")?,
+                    row.get("recording_started_at_ms")?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(
+            projection,
+            (
+                Uuid::from_u128(1).to_string(),
+                Some(upload.event.clone()),
+                6000,
+                1760000000000,
+            )
+        );
+
+        let export = fixture
+            .temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("verified-v3");
+        store.export(&upload.event, &export, 101).unwrap();
+        assert_eq!(
+            std::fs::read(export.join("manifest.json")).unwrap(),
+            upload.raw
+        );
+        let receipt: Value =
+            serde_json::from_slice(&std::fs::read(export.join("receipt.json")).unwrap()).unwrap();
+        assert_eq!(receipt["org_id"], "test-org");
+        assert_eq!(receipt["user_id"], Uuid::from_u128(1).to_string());
+        assert_eq!(
+            receipt["manifest_sha256"],
+            hex::encode(Sha256::digest(&upload.raw))
+        );
+        assert_ne!(
+            receipt["user_id"],
+            value["text"]["transcript"]["segments"][0]["speaker_id"]
+        );
+
+        store.expire(221).unwrap();
+        let erased: bool = store.db.query_row(
+            "SELECT manifest IS NULL AND outcome IS NULL FROM enterprise_receipts WHERE event_id=?1",
+            [&upload.event],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(erased);
+        assert!(
+            store
+                .export(
+                    &upload.event,
+                    &fixture
+                        .temp
+                        .path()
+                        .canonicalize()
+                        .unwrap()
+                        .join("expired-v3"),
+                    221,
+                )
+                .is_err()
+        );
+    }
 }

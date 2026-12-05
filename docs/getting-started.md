@@ -5,8 +5,9 @@ destination. **The default makes no model call.** You do not need a model
 account to receive and inspect events. These steps apply to the current Rust
 source unless marked as a tagged binary or historical release.
 
-**Company onboarding:** use [Company Sync V2](company-sync.md) and its
-[capture-derived payload and database examples](../examples/company-sync/README.md).
+**Company onboarding:** use [Company Sync](company-sync.md), its structured
+[V3 timing/speaker contract](../examples/company-sync/README-v3.md) and
+[capture-derived V2/database examples](../examples/company-sync/README.md).
 The Consumer HMAC/bearer setup below is not Company Sync authentication.
 
 

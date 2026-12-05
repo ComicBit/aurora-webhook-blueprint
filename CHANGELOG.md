@@ -2,6 +2,15 @@
 
 ## Unreleased — Operations trust source conformance
 
+- Added explicitly negotiated manifest V3 with canonical transcript segment UUIDs,
+  exact 16kHz recording-relative sample coordinates and available stable opaque
+  speaker references. Unknown/provisional attribution is omitted, not invented;
+  overlaps and positive sub-millisecond spans are preserved. V1/V2 events and
+  retries retain their original representations and bytes.
+- V3 validation, authenticated intake, raw storage/restart/export/erasure and
+  read-only projection retain structured content without a new database schema.
+  V3 source capability does not activate a receiver policy or prove phone delivery.
+
 - Added a formatted, de-identified V2 example derived from an owner-supplied app
   delivery, with multiline transcript/summary rendering and explicit provenance.
   Company onboarding now explains signed uploader attribution and concrete SQLite

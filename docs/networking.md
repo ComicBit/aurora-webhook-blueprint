@@ -72,10 +72,10 @@ service to the public internet. The last mode configured on a port determines
 its exposure. If private delivery fails, diagnose connectivity, do not make
 the receiver public or weaken Aurora's URL validation.
 
-## Company Sync V2 private ingress
+## Company Sync private ingress
 
 The [Company Sync routes](company-sync.md) use the literal loopback listener, not
-the consumer path or its HMAC. The manifest is V2 but the route namespace stays
+the consumer path or its HMAC. Negotiated manifest versions1/2/3 share the namespace
 `/v1/enterprise/`. Preserve the method, full path, `Authorization`, `Content-Type`,
 `x-aurora-chunk-sha256` and exact body; disable credential/body logging and body
 transformations. Allow a 1 MiB request body and enough time for a complete chunk
@@ -85,7 +85,7 @@ For a real company, use the explicit Operations environment and independently
 verified upload public pins with the agreed private base URL. The public
 `enterprise_local_v1` profile is a separate synthetic lab; never point real
 Company Sync at its fixture keys. A local check does not qualify a phone,
-receiver-specific V2 policy, audio resume or production destination.
+receiver-specific version qualification, audio resume or production destination.
 
 ## Availability and compatibility checks
 

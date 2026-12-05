@@ -34,7 +34,7 @@ to export. Start with a private inbox. Add agent processing only when you know
 what you want it to do and where the data may go. **The consumer webhook sends
 no audio.**
 
-**Onboarding a company?** Start with [Company Sync V2 and the actual payload shape](#company-onboarding-company-sync-v2), not the Consumer webhook setup.
+**Onboarding a company?** Start with [structured transcripts and Company Sync](#company-onboarding-structured-transcripts-v3), not the Consumer webhook setup.
 
 
 > **Looking for the app?** Aurora's iPhone beta is available by personal
@@ -55,13 +55,79 @@ no audio.**
 
 The default is **inbox-only**. You do not need a model account to get started.
 
-## Company onboarding: Company Sync V2
+## Company onboarding: structured transcripts (V3)
 
-**What will your company receive?** Start with the
-[formatted V2 manifest](examples/company-sync/manifest-v2.json),
-[the same conversation rendered as lines](examples/company-sync/README.md), and
-[the company setup and wire guide](docs/company-sync.md).
-Consumer webhook setup is separate, below.
+**Need speaker-labelled, timestamped conversation rows?** Manifest V3 retains the
+canonical segment UUID, exact text, recording-relative sample start/end and an
+available stable speaker reference. Open the
+[formatted V3 manifest](examples/company-sync/manifest-v3.json),
+[timing/speaker walkthrough](examples/company-sync/README-v3.md), and
+[company setup and wire guide](docs/company-sync.md).
+
+V3 is source/contract support requiring explicit receiver-specific qualification
+and fresh disclosure, **not an automatic upgrade or a claim of installed/live V3
+delivery**. Existing V1/V2 events keep their original bytes. The example below is
+synthetic conformance data, not invented metadata attached to a real recording.
+
+<details>
+<summary>Show the structured V3 manifest with exact time coordinates and speaker references</summary>
+
+```json
+{
+  "event_id": "40000000-0000-4000-8000-000000000001",
+  "outcome": "not_won",
+  "recorded_duration_ms": 6000,
+  "recording_started_at_ms": 1760000000000,
+  "revision": 1,
+  "session_id": "30000000-0000-4000-8000-000000000001",
+  "text": {
+    "summary": "Synthetic structured transcript conformance example, not a captured meeting.",
+    "transcript": {
+      "recording_samples": 96000,
+      "sample_rate_hz": 16000,
+      "segments": [
+        {
+          "end_sample": 16000,
+          "id": "70000000-0000-4000-8000-000000000001",
+          "speaker_id": "offline:microphone:speaker_0",
+          "start_sample": 0,
+          "text": "First speaker."
+        },
+        {
+          "end_sample": 32000,
+          "id": "70000000-0000-4000-8000-000000000002",
+          "speaker_id": "offline:microphone:speaker_1",
+          "start_sample": 12000,
+          "text": "Second speaker, overlapping."
+        },
+        {
+          "end_sample": 32015,
+          "id": "70000000-0000-4000-8000-000000000003",
+          "start_sample": 32001,
+          "text": "Unknown speaker, sub-millisecond span."
+        }
+      ]
+    }
+  },
+  "version": 3
+}
+```
+
+</details>
+
+The segments start at 0, 0.75 and 2.0000625 seconds on a 16,000 Hz session-relative
+clock. Keeping exact sample coordinates preserves overlap and positive spans
+shorter than one millisecond. Unknown/provisional speakers are omitted, not
+invented; the reference is recording-local, not an authenticated person's name.
+There is no duplicated flat transcript in V3.
+
+### Captured V2 compatibility example
+
+The [actual captured-and-sanitized V2 manifest](examples/company-sync/manifest-v2.json)
+and [the same conversation rendered as lines](examples/company-sync/README.md)
+remain available. This older shape contains flattened text; its lost speaker and
+segment timing metadata cannot be recovered or relabelled as V3. Consumer webhook
+setup is separate, below.
 
 This example comes from an **actual 104.741-second app delivery**, sanitized for
 publication: transcript/summary wording, identifiers, capture-start time and
@@ -131,11 +197,10 @@ replayable recording**. It has a summary, but no title, action items or sale amo
 - **Summary:** sent as `text.summary` when finalized and available. Action items
   can also be sent as `text.action_items`: objects with `text` and `completed`.
   Neither is fabricated when absent; this capture has a summary and no action items.
-- **Conversation:** `text.transcript` is one string with `\n` line breaks between
-  finalized transcript blocks. Multiple people can speak, but the current Business
-  export does **not** carry structured speaker IDs, names or turn timestamps.
-  One block is not guaranteed to be one speaker turn. Speaker names in text are
-  not authenticated user identities.
+- **Conversation:** V3 preserves structured canonical segments and stable speaker
+  references with exact time coordinates. V1/V2 remain flattened strings; their
+  old events are not upgraded. Unknown speakers remain unknown, and speaker
+  references are not authenticated uploader identities.
 - **Sale:** `won` without `sale_amount` means won with an unspecified amount,
   not zero. Optional amount/currency fields are explained in the guide; this
   real-capture example does not invent them.
@@ -164,17 +229,18 @@ in the transcript or the workstation owner is not automatically the uploader.
 
 ### Connect a company, not a local fixture
 
-Use the [Company Sync V2 onboarding checklist](docs/company-sync.md#company-onboarding-checklist)
+Use the [Company Sync onboarding checklist](docs/company-sync.md#company-onboarding-checklist)
 with your Operations administrator: approve the private destination, obtain the
 exact org/receiver and authenticated public upload pins, configure a separately
-bound inbox, then qualify V2 for that receiver and verify a consented first delivery.
-Use current source for V2; old tagged previews are not a V2 upgrade path by themselves.
+bound inbox, then explicitly qualify the intended manifest version and disclose
+it before a new delivery. V3 qualification must be separate from V2; deploying
+source does not activate a live receiver or install a new app. Use current source,
+not an old tagged preview, for new version support.
 
-Manifest `version: 2` does **not** rename `/v1/enterprise`,
-`enterprise_operations_v1` or upload-proof claim `v: 1`. Those are separate
-contracts. The public `enterprise_local_v1` keys are only a disposable synthetic
-lab, **not company onboarding credentials**. Existing legacy V1 events retain
-their original bytes; V2 requires receiver-specific qualification and disclosure.
+Manifests `version: 2` and `version: 3` do **not** rename `/v1/enterprise`,
+`enterprise_operations_v1` or upload-proof claim `v: 1`. Public local fixture keys
+remain a disposable synthetic lab, not company credentials. Existing V1/V2 events
+retain their bytes and cannot be auto-upgraded, downgraded or replayed as V3.
 Production destination/media approval and verification remain separate.
 
 ## Consumer webhook setup
@@ -283,7 +349,7 @@ offline transport, and prompt instructions are not a security boundary. Read
 | Set up private HTTPS with my VPN or Tailscale | [Private networking](docs/networking.md) |
 | Choose an agent operation and review its authority | [Agent guide](docs/agents.md) |
 | Understand the event fields and their limits | [Payload contract](docs/payload.md) |
-| Onboard a company and understand V2 payloads, authenticated users and storage | [Company Sync V2](docs/company-sync.md) |
+| Onboard a company and understand structured transcripts, authenticated users and storage | [Company Sync](docs/company-sync.md) |
 | Plan storage, consent, deletion and recovery | [Security and operations](docs/security.md) |
 | Check what has actually been exercised | [Verification evidence](docs/verification.md) |
 
