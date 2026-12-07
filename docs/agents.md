@@ -229,7 +229,7 @@ deadline, including permanence. Explicit finite retention and receiver deletion
 remove queued raw payloads/results and cancel pending jobs, not published copies
 or admitted cloud work. Minimal verified receipt metadata remains for deduplication.
 Define profile/provider/folder/backup deletion separately. V4 supports new-event
-routing or explicit same-target retry, not legacy backfill.
+routing or explicit same-target retry, not retained-history processing.
 See [security](security.md) and [verification limits](verification.md).
 
 Primary interfaces:

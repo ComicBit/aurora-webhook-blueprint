@@ -88,20 +88,6 @@ pub struct BackfillPlan {
     pub unavailable: u64,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LegacyRecord {
-    pub format_version: u32,
-    pub event_id: String,
-    pub received_at: i64,
-    pub expires_at: i64,
-    pub state: String,
-    pub digest: String,
-    pub body_base64: Option<String>,
-    pub result_base64: Option<String>,
-    pub test: bool,
-}
-
 pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

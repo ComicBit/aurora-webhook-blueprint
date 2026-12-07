@@ -18,9 +18,9 @@ mod webhook_v4;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use config::Config;
-use model::{BackfillPlan, LegacyRecord};
+use model::BackfillPlan;
 use std::{
-    io::{BufRead, Read, Write},
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use store::{Mode, Store};
@@ -71,10 +71,6 @@ enum Command {
     Result {
         delivery_id: String,
     },
-    /// Print a retained result imported from the stopped Go receiver (sensitive content).
-    LegacyResult {
-        event_id: String,
-    },
     Delete {
         event_id: String,
     },
@@ -110,13 +106,6 @@ enum Command {
     Backup {
         #[arg(long)]
         output: PathBuf,
-    },
-    /// Import the explicit legacy Go migration format as held history, never runnable work.
-    ImportGo {
-        #[arg(long)]
-        input: PathBuf,
-        #[arg(long)]
-        approve: bool,
     },
     #[command(subcommand)]
     Backfill(Backfill),
@@ -265,13 +254,6 @@ async fn run(cli: Cli) -> Result<()> {
                 .write_all(&s.result(&delivery_id, model::now())?)?;
             Ok(())
         }
-        Command::LegacyResult { event_id } => {
-            let s = Store::open(&cfg, Mode::ReadOnly)?;
-            std::io::stdout()
-                .lock()
-                .write_all(&s.legacy_result(&event_id, model::now())?)?;
-            Ok(())
-        }
         Command::Delete { event_id } => {
             let mut s = Store::open(&cfg, Mode::Admin)?;
             s.delete(&event_id, model::now())?;
@@ -329,10 +311,7 @@ async fn run(cli: Cli) -> Result<()> {
                 "invalid V4 session ID"
             );
             let store = Store::open(&cfg, Mode::EnterpriseAdmin)?;
-            ensure!(
-                store.v4_needed()?,
-                "no V4 session available; an offline schema upgrade may be required"
-            );
+            ensure!(store.v4_needed()?, "no V4 session available");
             enterprise_store::v4::V4Store::open(&store.config)?.export(
                 &session_id,
                 &absolute_output(&output)?,
@@ -352,10 +331,7 @@ async fn run(cli: Cli) -> Result<()> {
                 "invalid V4 session ID"
             );
             let store = Store::open(&cfg, Mode::EnterpriseAdmin)?;
-            ensure!(
-                store.v4_needed()?,
-                "no V4 session available; an offline schema upgrade may be required"
-            );
+            ensure!(store.v4_needed()?, "no V4 session available");
             enterprise_store::v4::V4Store::open(&store.config)?
                 .delete(&session_id, model::now())?;
             println!("Local V4 content erased; remote copies and backups were not erased.");
@@ -401,31 +377,6 @@ async fn run(cli: Cli) -> Result<()> {
             print_json(
                 &serde_json::json!({"exported":count,"unavailable":unavailable,"format":"normalized_jsonl_not_raw_backup"}),
             )
-        }
-        Command::ImportGo { input, approve } => {
-            ensure!(
-                approve,
-                "import requires --approve; all imported content remains held history"
-            );
-            let mut s = Store::open(&cfg, Mode::Admin)?;
-            let mut file = std::io::BufReader::new(std::fs::File::open(input)?);
-            let mut count = 0;
-            loop {
-                let mut line = Vec::new();
-                let read = std::io::Read::by_ref(&mut file)
-                    .take((13 << 20) + 1)
-                    .read_until(b'\n', &mut line)?;
-                if read == 0 {
-                    break;
-                }
-                ensure!(line.len() <= 13 << 20, "legacy record exceeds limit");
-                let row: LegacyRecord = serde_json::from_slice(&line)
-                    .map_err(|_| anyhow::anyhow!("invalid legacy migration record"))?;
-                s.import_legacy(row, model::now())
-                    .context("legacy import stopped; inspect report before retry")?;
-                count += 1;
-            }
-            print_json(&serde_json::json!({"imported_history":count,"created_deliveries":0}))
         }
         Command::Backfill(Backfill::Preview {
             destination_id,

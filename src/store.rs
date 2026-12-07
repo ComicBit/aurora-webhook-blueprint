@@ -5,7 +5,6 @@ use crate::{
     security,
 };
 use anyhow::{Context, Result, bail, ensure};
-use base64::Engine;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{
     fs::File,
@@ -15,148 +14,13 @@ use std::{
 };
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 5;
-const WEBHOOK_SCHEMA: i64 = 4;
-const ENTERPRISE_IDENTITY_SCHEMA: i64 = 3;
-const ENTERPRISE_UPLOAD_SCHEMA: i64 = 2;
-const ENTERPRISE_MIGRATION: &str = include_str!("../migrations/002-enterprise.sql");
-const V4_MIGRATION: &str = include_str!("../migrations/004-webhook-v4.sql");
-const ATTRIBUTION_MIGRATION: &str = include_str!("../migrations/005-verified-email.sql");
+const APPLICATION_ID: i64 = 0x4155_5234;
+const SCHEMA_VERSION: i64 = 1;
+const SCHEMA: &str = include_str!("schema.sql");
 const MAX_ATTEMPTS: i64 = 10;
 const MAX_PLANS: i64 = 100;
 const WAL_HIGH_WATER: u64 = 64 * 1024 * 1024;
 const WAL_CHECKPOINT_THRESHOLD: u64 = 8 * 1024 * 1024;
-const SCHEMA: &str = r#"
-CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-CREATE TABLE configurations(digest TEXT PRIMARY KEY, snapshot TEXT NOT NULL, approved_at INTEGER NOT NULL) STRICT;
-CREATE TABLE events(
- sequence INTEGER PRIMARY KEY AUTOINCREMENT,
- receipt_id TEXT NOT NULL UNIQUE,
- event_id TEXT NOT NULL UNIQUE,
- meeting_id TEXT,
- received_at INTEGER NOT NULL,
- expires_at INTEGER NOT NULL,
- metadata_expires_at INTEGER NOT NULL CHECK(metadata_expires_at >= expires_at),
- test INTEGER NOT NULL CHECK(test IN (0,1)),
- disposition TEXT NOT NULL CHECK(disposition IN ('received','held','deleted','expired')),
- digest TEXT NOT NULL,
- raw BLOB,
- CHECK(raw IS NULL OR length(raw) <= 8388608)
-) STRICT;
-CREATE INDEX events_expiry ON events(expires_at) WHERE raw IS NOT NULL;
-CREATE INDEX events_metadata_expiry ON events(metadata_expires_at);
-CREATE INDEX events_meeting ON events(meeting_id,received_at DESC,sequence DESC);
-CREATE INDEX events_received ON events(received_at,sequence);
-CREATE TRIGGER immutable_receipt BEFORE UPDATE OF receipt_id,event_id,digest,received_at,expires_at,metadata_expires_at ON events
-BEGIN SELECT RAISE(ABORT,'immutable receipt'); END;
-CREATE TRIGGER immutable_raw BEFORE UPDATE OF raw ON events
-WHEN NEW.raw IS NOT NULL AND (OLD.raw IS NULL OR NEW.raw != OLD.raw)
-BEGIN SELECT RAISE(ABORT,'immutable payload'); END;
-CREATE TABLE deliveries(
- delivery_id TEXT PRIMARY KEY,
- receipt_id TEXT NOT NULL REFERENCES events(receipt_id) ON DELETE CASCADE,
- destination_id TEXT NOT NULL,
- destination_revision TEXT NOT NULL,
- destination_json TEXT NOT NULL,
- generation INTEGER NOT NULL CHECK(generation >= 0),
- state TEXT NOT NULL CHECK(state IN ('pending','running','completed','handed_off','needs_review','expired','deleted')),
- due_at INTEGER NOT NULL,
- attempts INTEGER NOT NULL DEFAULT 0,
- attempt_id TEXT,
- code TEXT,
- external_id TEXT,
- submission_state TEXT NOT NULL DEFAULT 'not_started' CHECK(submission_state IN ('not_started','in_flight','not_admitted','admitted','completed','unknown')),
- result BLOB CHECK(result IS NULL OR length(result) <= 65536),
- result_reserve INTEGER NOT NULL DEFAULT 65536 CHECK(result_reserve IN (0,65536)),
- UNIQUE(receipt_id,destination_id,generation)
-) STRICT;
-CREATE INDEX deliveries_due ON deliveries(state,due_at,destination_id);
-CREATE INDEX deliveries_receipt ON deliveries(receipt_id);
-CREATE UNIQUE INDEX one_running_per_destination ON deliveries(destination_id) WHERE state='running';
-CREATE TABLE legacy_history(
- receipt_id TEXT PRIMARY KEY REFERENCES events(receipt_id) ON DELETE CASCADE,
- original_state TEXT NOT NULL,
- original_result_digest TEXT,
- result BLOB CHECK(result IS NULL OR length(result)<=65536)
-) STRICT;
-CREATE TRIGGER immutable_legacy_history BEFORE UPDATE OF receipt_id,original_state,original_result_digest ON legacy_history
-BEGIN SELECT RAISE(ABORT,'immutable legacy history'); END;
-CREATE TRIGGER immutable_legacy_result BEFORE UPDATE OF result ON legacy_history
-WHEN NEW.result IS NOT NULL AND (OLD.result IS NULL OR NEW.result!=OLD.result)
-BEGIN SELECT RAISE(ABORT,'immutable legacy result'); END;
-CREATE TABLE plans(plan_id TEXT PRIMARY KEY, serialized TEXT NOT NULL, approve_before INTEGER NOT NULL, applied INTEGER NOT NULL DEFAULT 0 CHECK(applied IN (0,1))) STRICT;
-CREATE INDEX plans_expiry ON plans(approve_before);
-CREATE TABLE usage_counters(
- singleton INTEGER PRIMARY KEY CHECK(singleton=1),
- logical_bytes INTEGER NOT NULL CHECK(logical_bytes>=0),
- records INTEGER NOT NULL CHECK(records>=0),
- pending INTEGER NOT NULL CHECK(pending>=0),
- running INTEGER NOT NULL CHECK(running>=0),
- plans INTEGER NOT NULL CHECK(plans>=0)
-) STRICT;
-INSERT INTO usage_counters VALUES(1,12288,0,0,0,0);
-CREATE TRIGGER usage_event_insert AFTER INSERT ON events BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+4096+coalesce(length(NEW.raw),0),records=records+1 WHERE singleton=1;
-END;
-CREATE TRIGGER usage_event_delete AFTER DELETE ON events BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes-4096-coalesce(length(OLD.raw),0),records=records-1 WHERE singleton=1;
-END;
-CREATE TRIGGER usage_event_payload AFTER UPDATE OF raw ON events BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+coalesce(length(NEW.raw),0)-coalesce(length(OLD.raw),0) WHERE singleton=1;
- UPDATE deliveries SET result_reserve=0 WHERE receipt_id=NEW.receipt_id AND NEW.raw IS NULL AND result_reserve!=0;
-END;
-CREATE TRIGGER usage_delivery_insert AFTER INSERT ON deliveries BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+4096+length(CAST(NEW.destination_json AS BLOB))+NEW.result_reserve,
- pending=pending+(NEW.state IN ('pending','running')),running=running+(NEW.state='running') WHERE singleton=1;
-END;
-CREATE TRIGGER usage_delivery_delete AFTER DELETE ON deliveries BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes-4096-length(CAST(OLD.destination_json AS BLOB))-OLD.result_reserve,
- pending=pending-(OLD.state IN ('pending','running')),running=running-(OLD.state='running') WHERE singleton=1;
-END;
-CREATE TRIGGER usage_delivery_update AFTER UPDATE OF destination_json,result_reserve,state ON deliveries BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+length(CAST(NEW.destination_json AS BLOB))-length(CAST(OLD.destination_json AS BLOB))+NEW.result_reserve-OLD.result_reserve,
- pending=pending+(NEW.state IN ('pending','running'))-(OLD.state IN ('pending','running')),
- running=running+(NEW.state='running')-(OLD.state='running') WHERE singleton=1;
-END;
-CREATE TRIGGER usage_plan_insert AFTER INSERT ON plans BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+4096+length(CAST(NEW.serialized AS BLOB)),plans=plans+1 WHERE singleton=1;
-END;
-CREATE TRIGGER usage_plan_delete AFTER DELETE ON plans BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes-4096-length(CAST(OLD.serialized AS BLOB)),plans=plans-1 WHERE singleton=1;
-END;
-CREATE TRIGGER usage_plan_update AFTER UPDATE OF serialized ON plans BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+length(CAST(NEW.serialized AS BLOB))-length(CAST(OLD.serialized AS BLOB)) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_config_insert AFTER INSERT ON configurations BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+4096+length(CAST(NEW.snapshot AS BLOB)) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_config_delete AFTER DELETE ON configurations BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes-4096-length(CAST(OLD.snapshot AS BLOB)) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_config_update AFTER UPDATE OF snapshot ON configurations BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+length(CAST(NEW.snapshot AS BLOB))-length(CAST(OLD.snapshot AS BLOB)) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_legacy_insert AFTER INSERT ON legacy_history BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+4096+coalesce(length(NEW.result),0) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_legacy_delete AFTER DELETE ON legacy_history BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes-4096-coalesce(length(OLD.result),0) WHERE singleton=1;
-END;
-CREATE TRIGGER usage_legacy_result AFTER UPDATE OF result ON legacy_history BEGIN
- UPDATE usage_counters SET logical_bytes=logical_bytes+coalesce(length(NEW.result),0)-coalesce(length(OLD.result),0) WHERE singleton=1;
-END;
-CREATE VIEW receipt_metadata AS
- SELECT sequence,receipt_id,event_id,meeting_id,received_at,expires_at,metadata_expires_at,test,digest,
- CASE WHEN disposition='deleted' THEN 'deleted' WHEN expires_at<=unixepoch() THEN 'expired' ELSE disposition END AS disposition,
- raw IS NOT NULL AND expires_at>unixepoch() AS payload_available
- FROM events;
-CREATE VIEW delivery_metadata AS
- SELECT d.delivery_id,d.receipt_id,e.event_id,d.destination_id,d.destination_revision,d.generation,
- CASE WHEN e.disposition='deleted' THEN 'deleted' WHEN e.expires_at<=unixepoch() THEN 'expired' ELSE d.state END AS state,
- d.due_at,d.attempts,d.code,e.expires_at,d.submission_state,d.external_id
- FROM deliveries d JOIN events e USING(receipt_id);
-PRAGMA user_version=1;
-"#;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -272,43 +136,30 @@ impl Store {
             connection.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
         ensure!(foreign_keys == 1, "SQLite foreign keys unavailable");
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        match version {
-            SCHEMA_VERSION => {
+        let application_id: i64 =
+            connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        match (application_id, version) {
+            (APPLICATION_ID, SCHEMA_VERSION) => {
                 if mode != Mode::Apply {
                     enterprise_identity::validate_bound(&connection, input)?;
                     crate::enterprise_store::v4::validate_bound(&connection, input)?;
                 }
             }
-            WEBHOOK_SCHEMA if matches!(mode, Mode::Serve | Mode::EnterpriseAdmin) => bail!(
-                "inbox needs an offline attribution upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
-            ),
-            WEBHOOK_SCHEMA => {
-                if mode != Mode::Apply {
-                    enterprise_identity::validate_bound(&connection, input)?;
-                    crate::enterprise_store::v4::validate_bound(&connection, input)?;
-                }
+            (0, 0) if mode == Mode::Apply => {
+                let count: i64 = connection.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                ensure!(
+                    count == 0,
+                    "unsupported inbox database; use a fresh V4 inbox"
+                );
             }
-            ENTERPRISE_IDENTITY_SCHEMA if mode == Mode::Serve => bail!(
-                "inbox schema v3 needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
-            ),
-            ENTERPRISE_IDENTITY_SCHEMA => {
-                if mode != Mode::Apply {
-                    enterprise_identity::validate_bound(&connection, input)?;
-                }
-            }
-            1 | ENTERPRISE_UPLOAD_SCHEMA if mode == Mode::Serve => bail!(
-                "inbox schema v{version} needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
-            ),
-            ENTERPRISE_UPLOAD_SCHEMA if mode == Mode::EnterpriseAdmin => bail!(
-                "inbox schema v2 needs an offline upgrade for Enterprise maintenance; back up with `backup`, then review `plan` and run `apply --approve`"
-            ),
-            1 | ENTERPRISE_UPLOAD_SCHEMA => {}
-            0 if mode == Mode::Apply => {}
-            _ => bail!("unsupported inbox schema"),
+            _ => bail!("unsupported inbox database; use a fresh V4 inbox"),
         }
         if version != 0 {
             Self::usage(&connection).context("unsupported inbox accounting schema")?;
-            connection.prepare("SELECT original_state,original_result_digest,result FROM legacy_history LIMIT 0").context("unsupported inbox legacy schema")?;
         }
         if !readonly {
             let journal: String =
@@ -341,37 +192,8 @@ impl Store {
         if !readonly {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if version == 0 {
-                let count: i64 = tx.query_row(
-                    "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
-                    [],
-                    |r| r.get(0),
-                )?;
-                ensure!(count == 0, "refusing unrecognized database schema");
                 tx.execute_batch(SCHEMA)?;
                 tx.execute("INSERT INTO metadata VALUES('receiver_id',?1)", [id()])?;
-            }
-            if mode == Mode::Apply && version < SCHEMA_VERSION {
-                if version < ENTERPRISE_UPLOAD_SCHEMA {
-                    tx.execute_batch(ENTERPRISE_MIGRATION).context(
-                        "cannot migrate Enterprise uploads; preserve the original backup",
-                    )?;
-                }
-                if version < ENTERPRISE_IDENTITY_SCHEMA {
-                    enterprise_identity::migrate(
-                        &tx,
-                        version == ENTERPRISE_UPLOAD_SCHEMA,
-                        &input.data_dir,
-                    )
-                    .context("cannot migrate Enterprise identity; preserve the original backup")?;
-                }
-                if version < WEBHOOK_SCHEMA {
-                    tx.execute_batch(V4_MIGRATION)
-                        .context("cannot migrate V4; preserve the original backup and media")?;
-                }
-                tx.execute_batch(ATTRIBUTION_MIGRATION).context(
-                    "cannot migrate verified attribution; preserve the original backup and media",
-                )?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             if mode == Mode::Apply {
                 enterprise_identity::bind_for_apply(&tx, input, version == 0)?;
@@ -397,12 +219,8 @@ impl Store {
             config.digest()? == active_digest && config.data_dir == input.data_dir,
             "approved configuration integrity failure"
         );
-        if version >= ENTERPRISE_IDENTITY_SCHEMA || mode == Mode::Apply {
-            enterprise_identity::validate_bound(&connection, &config)?;
-        }
-        if version == SCHEMA_VERSION || mode == Mode::Apply {
-            crate::enterprise_store::v4::validate_bound(&connection, &config)?;
-        }
+        enterprise_identity::validate_bound(&connection, &config)?;
+        crate::enterprise_store::v4::validate_bound(&connection, &config)?;
         if mode == Mode::Serve {
             ensure!(
                 input.digest()? == active_digest,
@@ -426,12 +244,6 @@ impl Store {
     }
 
     pub(crate) fn enterprise_needed(&self) -> Result<bool> {
-        let version: i64 = self
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version < ENTERPRISE_IDENTITY_SCHEMA {
-            return Ok(false);
-        }
         if self.config.enterprise().is_some() {
             return Ok(true);
         }
@@ -443,12 +255,6 @@ impl Store {
     }
 
     pub(crate) fn v4_needed(&self) -> Result<bool> {
-        let version: i64 = self
-            .connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version < SCHEMA_VERSION {
-            return Ok(false);
-        }
         if self.config.webhook_v4.is_some() {
             return Ok(true);
         }
@@ -714,7 +520,6 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("UPDATE deliveries SET state=CASE WHEN state='deleted' THEN state ELSE 'expired' END,result=NULL,submission_state=CASE WHEN submission_state='in_flight' THEN 'unknown' ELSE submission_state END,code=coalesce(code,'payload_expired') WHERE receipt_id IN (SELECT receipt_id FROM events WHERE expires_at<=?1 AND raw IS NOT NULL)",[at])?;
-        tx.execute("UPDATE legacy_history SET result=NULL WHERE result IS NOT NULL AND receipt_id IN (SELECT receipt_id FROM events WHERE expires_at<=?1)",[at])?;
         tx.execute("UPDATE events SET raw=NULL,disposition=CASE WHEN disposition='deleted' THEN disposition ELSE 'expired' END WHERE expires_at<=?1 AND raw IS NOT NULL",[at])?;
         tx.execute("DELETE FROM events WHERE metadata_expires_at<=?1", [at])?;
         tx.execute("DELETE FROM plans WHERE approve_before<=?1", [at])?;
@@ -754,10 +559,8 @@ impl Store {
         };
         let mut stmt=self.connection.prepare("SELECT d.delivery_id,d.receipt_id,e.event_id,d.destination_id,d.destination_revision,d.generation,CASE WHEN e.disposition='deleted' THEN 'deleted' WHEN e.expires_at<=?1 THEN 'expired' ELSE d.state END,d.attempts,d.code,d.external_id,e.expires_at,e.raw IS NOT NULL AND e.expires_at>?1,d.submission_state FROM deliveries d JOIN events e USING(receipt_id) ORDER BY e.sequence DESC,d.destination_id,d.generation DESC LIMIT 1000")?;
         let deliveries=stmt.query_map([at],|r|Ok(serde_json::json!({"delivery_id":r.get::<_,String>(0)?,"receipt_id":r.get::<_,String>(1)?,"event_id":r.get::<_,String>(2)?,"destination_id":r.get::<_,String>(3)?,"destination_revision":r.get::<_,String>(4)?,"generation":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?,"attempts":r.get::<_,i64>(7)?,"code":r.get::<_,Option<String>>(8)?,"external_id":r.get::<_,Option<String>>(9)?,"expires_at":r.get::<_,i64>(10)?,"payload_available":r.get::<_,bool>(11)?,"submission_state":r.get::<_,String>(12)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut legacy_statement=self.connection.prepare("SELECT h.receipt_id,e.event_id,h.original_state,e.expires_at,h.result IS NOT NULL AND e.expires_at>?1 AND e.disposition NOT IN ('deleted','expired') FROM legacy_history h JOIN events e USING(receipt_id) ORDER BY e.sequence DESC LIMIT 1000")?;
-        let legacy_history=legacy_statement.query_map([at],|r|Ok(serde_json::json!({"receipt_id":r.get::<_,String>(0)?,"event_id":r.get::<_,String>(1)?,"original_state":r.get::<_,String>(2)?,"expires_at":r.get::<_,i64>(3)?,"result_available":r.get::<_,bool>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            serde_json::json!({"receiver_id":self.receiver_id,"config_digest":self.config.digest()?,"logical_bytes":bytes,"max_storage_bytes":self.config.max_storage_bytes,"records":records,"event_states":event_states,"pending_inflight":pending,"blocked_revision":blocked,"states":states,"deliveries":deliveries,"delivery_limit":1000,"legacy_history":legacy_history,"legacy_history_limit":1000,"deduplication_horizon":"original payload deadline plus metadata_retention_seconds"}),
+            serde_json::json!({"receiver_id":self.receiver_id,"config_digest":self.config.digest()?,"logical_bytes":bytes,"max_storage_bytes":self.config.max_storage_bytes,"records":records,"event_states":event_states,"pending_inflight":pending,"blocked_revision":blocked,"states":states,"deliveries":deliveries,"delivery_limit":1000,"deduplication_horizon":"original payload deadline plus metadata_retention_seconds"}),
         )
     }
 
@@ -805,9 +608,6 @@ impl Store {
     pub fn result(&self, delivery_id: &str, at: i64) -> Result<Vec<u8>> {
         self.connection.query_row("SELECT d.result FROM deliveries d JOIN events e USING(receipt_id) WHERE d.delivery_id=?1 AND e.expires_at>?2 AND e.raw IS NOT NULL AND d.result IS NOT NULL",params![delivery_id,at],|r|r.get(0)).optional()?.context("retained delivery result not found")
     }
-    pub fn legacy_result(&self, event_id: &str, at: i64) -> Result<Vec<u8>> {
-        self.connection.query_row("SELECT h.result FROM legacy_history h JOIN events e USING(receipt_id) WHERE e.event_id=?1 AND e.expires_at>?2 AND e.disposition NOT IN ('deleted','expired') AND h.result IS NOT NULL",params![event_id,at],|r|r.get(0)).optional()?.context("retained legacy result not found")
-    }
     pub fn delete(&mut self, event_id: &str, _at: i64) -> Result<()> {
         self.admin()?;
         let tx = self
@@ -819,7 +619,6 @@ impl Store {
         )?;
         ensure!(changed == 1, "event not found");
         tx.execute("UPDATE deliveries SET state='deleted',result=NULL,submission_state=CASE WHEN submission_state='in_flight' THEN 'unknown' ELSE submission_state END,code='deleted' WHERE receipt_id=(SELECT receipt_id FROM events WHERE event_id=?1)",[event_id])?;
-        tx.execute("UPDATE legacy_history SET result=NULL WHERE receipt_id=(SELECT receipt_id FROM events WHERE event_id=?1)",[event_id])?;
         tx.commit()?;
         Ok(())
     }
@@ -1062,135 +861,6 @@ impl Store {
         Ok(count)
     }
 
-    pub fn import_legacy(&mut self, row: LegacyRecord, at: i64) -> Result<()> {
-        use sha2::{Digest, Sha256};
-        self.admin()?;
-        ensure!(
-            row.format_version == 1 && !row.event_id.is_empty() && row.event_id.len() <= 256,
-            "invalid legacy identity"
-        );
-        ensure!(row.received_at <= row.expires_at, "invalid legacy deadline");
-        ensure!(
-            row.digest.len() == 64
-                && row.digest.bytes().all(|c| c.is_ascii_hexdigit())
-                && row.digest == row.digest.to_ascii_lowercase(),
-            "invalid legacy digest"
-        );
-        ensure!(
-            matches!(
-                row.state.as_str(),
-                "received"
-                    | "held"
-                    | "deleted"
-                    | "expired"
-                    | "pending"
-                    | "running"
-                    | "completed"
-                    | "failed"
-                    | "delivered"
-                    | "needs_review"
-                    | "done"
-                    | "test"
-            ),
-            "invalid legacy state"
-        );
-        let raw = match row.body_base64 {
-            Some(encoded) => {
-                ensure!(
-                    encoded.len() <= MAX_BODY.div_ceil(3) * 4,
-                    "legacy body exceeds bound"
-                );
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .context("invalid legacy body encoding")?;
-                ensure!(
-                    bytes.len() <= MAX_BODY && hex::encode(Sha256::digest(&bytes)) == row.digest,
-                    "legacy body digest mismatch"
-                );
-                Some(bytes)
-            }
-            None => None,
-        };
-        let result = match row.result_base64 {
-            Some(encoded) => {
-                ensure!(
-                    encoded.len() <= MAX_RESULT.div_ceil(3) * 4,
-                    "legacy result exceeds bound"
-                );
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(encoded)
-                    .context("invalid legacy result encoding")?;
-                ensure!(bytes.len() <= MAX_RESULT, "legacy result exceeds bound");
-                Some(bytes)
-            }
-            None => None,
-        };
-        let result_digest = result
-            .as_ref()
-            .map(|bytes| hex::encode(Sha256::digest(bytes)));
-        let (raw, meeting, body_test) = match raw {
-            Some(bytes) => {
-                let event = crate::intake::validate_body(bytes, &row.event_id)?;
-                (Some(event.body), Some(event.meeting_id), event.test)
-            }
-            None => (None, None, false),
-        };
-        let test = row.test || row.state == "test" || body_test;
-        let metadata_expiry = row
-            .expires_at
-            .checked_add(self.config.metadata_retention_seconds)
-            .context("legacy metadata deadline overflow")?;
-        ensure!(
-            metadata_expiry > at,
-            "legacy record is beyond the finite metadata horizon"
-        );
-        let deleted = row.state == "deleted";
-        let expired = row.expires_at <= at || row.state == "expired";
-        let retained = if !deleted && !expired { raw } else { None };
-        let retained_result = if !deleted && !expired { result } else { None };
-        let charge = 2 * RECORD_CHARGE
-            + retained.as_ref().map_or(0, |r| r.len() as u64)
-            + retained_result.as_ref().map_or(0, |r| r.len() as u64);
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        type LegacyIdentity = (String, i64, i64, bool, Option<String>, Option<String>);
-        let existing: Option<LegacyIdentity>=tx.query_row("SELECT e.digest,e.received_at,e.expires_at,e.test,h.original_state,h.original_result_digest FROM events e LEFT JOIN legacy_history h USING(receipt_id) WHERE e.event_id=?1",[&row.event_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
-        if let Some((digest, received, expiry, was_test, state, old_result_digest)) = existing {
-            ensure!(
-                digest == row.digest
-                    && received == row.received_at
-                    && expiry == row.expires_at
-                    && was_test == test
-                    && state.as_deref() == Some(row.state.as_str())
-                    && old_result_digest == result_digest,
-                "legacy record conflicts with existing receipt"
-            );
-            return Ok(());
-        }
-        ensure!(
-            security::free_bytes(&self.config.data_dir)?
-                >= self.config.min_free_bytes.saturating_add(charge),
-            "insufficient storage headroom"
-        );
-        ensure!(
-            Self::fits(&self.config, &tx, charge, 1, 0)?,
-            "inbox quota exceeded"
-        );
-        let disposition = if deleted {
-            "deleted"
-        } else if expired {
-            "expired"
-        } else {
-            "held"
-        };
-        let receipt = id();
-        tx.execute("INSERT INTO events(receipt_id,event_id,meeting_id,received_at,expires_at,metadata_expires_at,test,disposition,digest,raw) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![receipt,row.event_id,meeting,row.received_at,row.expires_at,metadata_expiry,test,disposition,row.digest,retained])?;
-        tx.execute("INSERT INTO legacy_history(receipt_id,original_state,original_result_digest,result) VALUES(?1,?2,?3,?4)",params![receipt,row.state,result_digest,retained_result])?;
-        tx.commit()?;
-        Ok(())
-    }
-
     pub fn backup(&self, destination: &Path) -> Result<()> {
         self.admin()?;
         let destination = security::absolute_clean(destination)?;
@@ -1305,13 +975,6 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        let legacy: i64 = db
-            .query_row(
-                "SELECT coalesce(sum(4096+coalesce(length(result),0)),0) FROM legacy_history",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
         let records: i64 = db
             .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
             .unwrap();
@@ -1335,7 +998,7 @@ mod tests {
         assert_eq!(
             Store::usage(db).unwrap(),
             (
-                (12288 + events + deliveries + plans + configs + legacy) as u64,
+                (12288 + events + deliveries + plans + configs) as u64,
                 records as u64,
                 pending as u64
             )
@@ -1649,170 +1312,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_import_preserves_exact_payload_and_deadline_without_outbound_jobs() {
-        let inbox = Inbox::new(1);
-        let mut store = inbox.open();
-        let body = include_bytes!("../tests/fixtures/drain/meeting.json").to_vec();
-        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let event_id = parsed["id"].as_str().unwrap().to_string();
-        let row = LegacyRecord {
-            format_version: 1,
-            event_id: event_id.clone(),
-            received_at: 10,
-            expires_at: 110,
-            state: "done".into(),
-            digest: hex::encode(Sha256::digest(&body)),
-            body_base64: Some(base64::engine::general_purpose::STANDARD.encode(&body)),
-            result_base64: Some(
-                base64::engine::general_purpose::STANDARD.encode(b"historical result"),
-            ),
-            test: false,
-        };
-        store.import_legacy(row, 20).unwrap();
-        assert_eq!(store.raw(&event_id, 20).unwrap(), body);
-        assert_eq!(
-            store.legacy_result(&event_id, 20).unwrap().as_slice(),
-            b"historical result"
-        );
-        assert_eq!(
-            store.status(20).unwrap()["legacy_history"][0]["original_state"],
-            "done"
-        );
-        assert_eq!(
-            store.status(20).unwrap()["legacy_history"][0]["result_available"],
-            true
-        );
-        let record = store.list(None, 10, 20).unwrap().remove(0);
-        assert_eq!(record.disposition, "held");
-        assert_eq!(record.received_at, 10);
-        assert_eq!(record.expires_at, 110);
-        assert_eq!(delivery_count(&store), 0);
-        assert!(store.claim(&[], 21).unwrap().is_none());
-        let plan = store.preview("dest0", 10, 11, false, 21).unwrap();
-        assert_eq!(plan.events.len(), 1);
-        assert_eq!(plan.approve_before, 110);
-        assert_eq!(store.approve(&plan, 22).unwrap(), 1);
-    }
-
-    #[test]
-    fn historical_results_survive_restart_but_not_expiry_deletion_or_reimport() {
-        let inbox = Inbox::new(1);
-        let mut store = inbox.open();
-        let result = vec![0xff; MAX_RESULT];
-        let row = |event_id: &str| LegacyRecord {
-            format_version: 1,
-            event_id: event_id.into(),
-            received_at: 10,
-            expires_at: 110,
-            state: "done".into(),
-            digest: "a".repeat(64),
-            body_base64: None,
-            result_base64: Some(base64::engine::general_purpose::STANDARD.encode(&result)),
-            test: false,
-        };
-        let baseline = Store::usage(&store.connection).unwrap().0;
-        store.import_legacy(row("retained"), 20).unwrap();
-        assert_eq!(
-            Store::usage(&store.connection).unwrap().0 - baseline,
-            2 * RECORD_CHARGE + MAX_RESULT as u64
-        );
-        store.import_legacy(row("deleted"), 20).unwrap();
-        assert_eq!(delivery_count(&store), 0);
-        drop(store);
-        let mut store = Store::open(&inbox.config, Mode::Admin).unwrap();
-        let reader = Store::open(&inbox.config, Mode::ReadOnly).unwrap();
-        assert_eq!(reader.legacy_result("retained", 109).unwrap(), result);
-        assert!(reader.legacy_result("retained", 110).is_err());
-        drop(reader);
-        assert!(store.raw("retained", 21).is_err());
-        let mut conflicting = row("retained");
-        conflicting.result_base64 =
-            Some(base64::engine::general_purpose::STANDARD.encode(b"different"));
-        assert!(store.import_legacy(conflicting, 21).is_err());
-        assert_eq!(store.legacy_result("retained", 21).unwrap(), result);
-        store.delete("deleted", 21).unwrap();
-        assert!(store.legacy_result("deleted", 21).is_err());
-        store.import_legacy(row("deleted"), 22).unwrap();
-        assert!(store.legacy_result("deleted", 22).is_err());
-        assert_usage(&store);
-        assert!(store.legacy_result("retained", 110).is_err());
-        store.expire(110).unwrap();
-        assert_eq!(
-            store
-                .connection
-                .query_row(
-                    "SELECT count(*) FROM legacy_history WHERE result IS NOT NULL",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )
-                .unwrap(),
-            0
-        );
-        store.import_legacy(row("retained"), 111).unwrap();
-        assert!(store.legacy_result("retained", 111).is_err());
-        let status = store.status(111).unwrap();
-        assert!(status["legacy_history"].as_array().unwrap().iter().all(
-            |record| record["original_state"] == "done" && record["result_available"] == false
-        ));
-        assert_eq!(delivery_count(&store), 0);
-        assert_usage(&store);
-        store.expire(410).unwrap();
-        assert_eq!(
-            store
-                .connection
-                .query_row("SELECT count(*) FROM legacy_history", [], |r| r
-                    .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        assert_eq!(Store::usage(&store.connection).unwrap().0, baseline);
-        assert_usage(&store);
-    }
-
-    #[test]
-    fn legacy_missing_body_and_previously_test_receipts_never_gain_jobs() {
-        let inbox = Inbox::new(1);
-        let mut store = inbox.open();
-        for (event_id, state, test) in [
-            ("missing", "held", false),
-            ("old_test", "test", false),
-            ("deleted", "deleted", false),
-        ] {
-            store
-                .import_legacy(
-                    LegacyRecord {
-                        format_version: 1,
-                        event_id: event_id.into(),
-                        received_at: 10,
-                        expires_at: 110,
-                        state: state.into(),
-                        digest: "a".repeat(64),
-                        body_base64: None,
-                        result_base64: None,
-                        test,
-                    },
-                    20,
-                )
-                .unwrap();
-        }
-        assert_eq!(delivery_count(&store), 0);
-        let plan = store.preview("dest0", 0, 20, true, 21).unwrap();
-        assert!(plan.events.is_empty());
-        assert_eq!(plan.unavailable, 2);
-        assert_eq!(store.approve(&plan, 22).unwrap(), 0);
-        assert!(store.raw("missing", 22).is_err());
-        assert!(
-            store
-                .list(None, 10, 22)
-                .unwrap()
-                .iter()
-                .find(|e| e.event_id == "old_test")
-                .unwrap()
-                .test
-        );
-    }
-
-    #[test]
     fn result_reservation_and_record_charge_are_retained_until_original_deadline() {
         let inbox = Inbox::new(1);
         let mut store = inbox.open();
@@ -1971,98 +1470,6 @@ mod tests {
                 )
                 .is_err()
         );
-    }
-
-    #[test]
-    fn offline_v1_upgrade_and_backup_preserve_consumer_contract() {
-        let inbox = Inbox::new(1);
-        let config = &inbox.config;
-        security::private_directory(&config.data_dir).unwrap();
-        let path = config.data_dir.join("inbox.sqlite3");
-        security::private_file(&path, true).unwrap();
-        let legacy = Connection::open(path).unwrap();
-        legacy.execute_batch(SCHEMA).unwrap();
-        let digest = config.digest().unwrap();
-        legacy
-            .execute(
-                "INSERT INTO metadata VALUES ('receiver_id','legacy-receiver'),('active_config',?1)",
-                [&digest],
-            )
-            .unwrap();
-        legacy
-            .execute(
-                "INSERT INTO configurations VALUES (?1,?2,10)",
-                params![digest, serde_json::to_string(config).unwrap()],
-            )
-            .unwrap();
-        drop(legacy);
-
-        let original = event("v1-delivered", "meeting", false);
-        let mut old = Store::open(config, Mode::Admin).unwrap();
-        old.accept(event("v1-delivered", "meeting", false), 10)
-            .unwrap();
-        let delivery = old.claim(&[], 11).unwrap().unwrap();
-        finish(&mut old, &delivery, OutcomeKind::Completed, 12);
-        old.accept(event("v1-pending", "another-meeting", false), 13)
-            .unwrap();
-        let before = old.status(14).unwrap();
-        let backup_root = config.data_dir.parent().unwrap().join("backup");
-        security::private_directory(&backup_root).unwrap();
-        old.backup(&backup_root.join("inbox.sqlite3")).unwrap();
-        drop(old);
-
-        assert!(
-            Store::open(config, Mode::Serve)
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("apply --approve")
-        );
-        let before_backup = Connection::open_with_flags(
-            backup_root.join("inbox.sqlite3"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .unwrap();
-        assert_eq!(
-            before_backup
-                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            before_backup
-                .query_row(
-                    "SELECT raw FROM events WHERE event_id='v1-delivered'",
-                    [],
-                    |row| row.get::<_, Vec<u8>>(0)
-                )
-                .unwrap(),
-            original.body
-        );
-
-        drop(Store::open(config, Mode::Apply).unwrap());
-        let mut migrated = Store::open(config, Mode::Serve).unwrap();
-        assert_eq!(migrated.status(14).unwrap(), before);
-        assert_eq!(migrated.raw("v1-delivered", 14).unwrap(), original.body);
-        assert_eq!(
-            migrated.result(&delivery.delivery_id, 14).unwrap(),
-            b"result"
-        );
-        assert_eq!(
-            migrated.accept(original, 15).unwrap(),
-            Acceptance::Duplicate
-        );
-        assert_eq!(
-            migrated
-                .accept(event("v1-delivered", "changed", false), 15)
-                .unwrap(),
-            Acceptance::Conflict
-        );
-        assert_eq!(
-            migrated.claim(&[], 15).unwrap().unwrap().event_id,
-            "v1-pending"
-        );
-        assert!(!migrated.enterprise_needed().unwrap());
     }
 
     #[test]

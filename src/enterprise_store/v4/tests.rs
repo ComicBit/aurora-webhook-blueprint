@@ -1960,7 +1960,7 @@ fn audio_only_export_has_first_signed_email_and_expiry_clears_email_with_each_re
 }
 
 #[test]
-fn serving_an_unupgraded_attribution_inbox_fails_before_any_runtime_work() {
+fn serving_an_unsupported_database_fails_before_any_runtime_work() {
     let Fixture {
         config,
         _owner,
@@ -1968,20 +1968,24 @@ fn serving_an_unupgraded_attribution_inbox_fails_before_any_runtime_work() {
     } = Fixture::new(None);
     drop(_owner);
     let db = Connection::open(config.data_dir.join("inbox.sqlite3")).unwrap();
-    db.execute_batch(
-        "DROP TRIGGER webhook_v4_event_email; DROP TRIGGER webhook_v4_audio_email;
-        ALTER TABLE webhook_v4_events DROP COLUMN user_email;
-        ALTER TABLE webhook_v4_audio DROP COLUMN user_email; PRAGMA user_version=4;",
-    )
-    .unwrap();
+    db.execute_batch("PRAGMA user_version=2;").unwrap();
     drop(db);
     let error = Store::open(&config, StoreMode::Serve).err().unwrap();
-    assert!(error.to_string().contains("offline attribution upgrade"));
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported inbox database; use a fresh V4 inbox")
+    );
     let db = Connection::open(config.data_dir.join("inbox.sqlite3")).unwrap();
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
             .unwrap(),
-        4
+        2
+    );
+    assert_eq!(
+        db.pragma_query_value(None, "application_id", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        0x41555234
     );
     assert_eq!(
         db.query_row("SELECT count(*) FROM webhook_v4_events", [], |row| row

@@ -97,9 +97,9 @@ Disclose the data path clearly: company meeting JSON, transcripts, notes and
 approved audio go directly from the app to the customer's webhook. Aurora Business
 Hub does not receive or store that meeting content. Account/authorization metadata
 and separately enabled activity reporting still use the Hub; do not promise
-“Aurora receives no data.” A fresh V4 inbox needs no historical-data import;
-`apply --approve` initializes it. Do not manually run SQL migrations or the old
-Go exporter for a new installation.
+“Aurora receives no data.” A fresh V4 inbox initializes from `src/schema.sql`
+through `plan`/`apply --approve`; do not run SQL manually. Unsupported database
+formats are refused, never converted or adopted.
 
 Business uses pinned Hub-issued proofs and separate qualification/activation,
 not Consumer keys or public fixture keys. Signed organization/user IDs establish
@@ -110,7 +110,7 @@ Speaker IDs/labels are recording-local, not employee identity. Updated Business
 settings/pre-capture disclosure and `X-Aurora-Webhook-Attribution:1` are required
 before policy/grants; company CHECK requires `attribution_version:1`.
 Consumer CHECK/binding remain unchanged. DATA requires the current activated
-binding and each field's effective grant. Older rows stay null; no email backfill.
+binding and each field's effective grant. Never invent historical email attribution.
 Do not perform provider/Hub calls or activation without explicit authority.
 
 ## Optional Consumer routing
@@ -169,10 +169,9 @@ Receiver-owner offline `v4-export` separates snapshot, exact event history,
 verified identity and completed media; `v4-delete --approve` erases managed
 content/cancels pending work, not external copies or admitted effects. Minimal
 verified receipt metadata remains for deduplication.
-SQLite `backup` does **not** copy media. Existing installs need protected
-matching SQLite/media/config backups, explicit old-pending settlement and any
-separately approved history hold before cutover. Do not teach/re-encode old
-payloads, reset identities/deadlines or assume permanence is retroactive.
+SQLite `backup` does **not** copy media. Current inboxes need protected matching
+SQLite/media/config backups. Preserve pending request bytes and IDs; do not reset
+identities/deadlines or assume permanence can restore expired content.
 
 Only positive non-admission is automatically retryable. Reconcile ambiguous
 work before explicit offline duplicate-risk repeat; cancellation cannot retract

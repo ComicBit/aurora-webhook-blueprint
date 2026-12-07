@@ -159,9 +159,9 @@ Minimal verified receipt metadata remains for deduplication. Neither operation
 recalls published folders, admitted provider work or remote histories.
 Folder exports are independent retained copies, not a database view.
 Verified event/audio email clears with the corresponding payload/media expiry or
-owner erasure. Older rows stay null; neither a directory lookup nor restore is
-authority to invent historical attribution. Retained stable-ID deduplication
-metadata does not turn a past email into the current employee address.
+owner erasure. Neither a directory lookup nor restore is authority to invent
+historical attribution. Retained stable-ID deduplication metadata does not turn a
+past email into the current employee address.
 
 Logical deletion is not forensic erasure: SQLite/WAL/free pages, snapshots,
 SSDs, backups, runtime profiles and provider histories can retain data.
@@ -191,11 +191,10 @@ encrypted backup set, retaining permissions/names. A casual copy of just the
 live SQLite file misses WAL state. Integrity verification is not proof of
 recovery or external effects.
 
-Before upgrading an existing installation, back up including media, explicitly
-settle old pending requests unchanged, and separately approve any protected
-history capture/hold. V4 permanence is not retroactive: existing expiry still
-applies to older content, and already expired content cannot be restored by
-changing policy. Do not reinterpret old bytes, regenerate IDs or silently replay.
+The receiver initializes fresh inboxes from one current schema and refuses
+unsupported databases without converting them. Preserve SQLite, media and approved
+config together before changing a current inbox. Do not reinterpret queued bytes,
+regenerate IDs or silently replay them.
 
 Test restoration offline in isolation with all destinations disabled, using
 matching SQLite/media/config and the same approved receiver identity. Review

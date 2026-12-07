@@ -2423,5 +2423,5 @@
     "emptyBodyContentType": "must be absent",
     "integerAndDecimalLexemes": "validated by source parser; JSON Schema describes mathematical values only"
   },
-  "x-aurora-retention": "Completed metadata/audio have null expiry and permanent retention by default. Explicit owner finite retention is separate from bounded partial-upload TTL. Retries/edits never renew retained content deadlines. No provider, deployment, runtime activation or history migration action is authorized by this specification."
+  "x-aurora-retention": "Completed metadata/audio have null expiry and permanent retention by default. Explicit owner finite retention is separate from bounded partial-upload TTL. Retries/edits never renew retained content deadlines. No provider, deployment, runtime activation or retained-history processing action is authorized by this specification."
 }

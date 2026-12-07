@@ -16,13 +16,13 @@ Requirements: an awake, trusted macOS/Linux host, Rust 1.98/Cargo and a native
 C compiler/linker for bundled SQLite. Python 3.9+ is needed only for the
 synthetic sender. Windows is not supported by this Unix implementation.
 
-**For a fresh V4 install, there is no historical-data migration to perform.**
-`plan` and `apply --approve` create the current SQLite inbox automatically.
-Do not run numbered SQL files or the legacy Go exporter manually. The files under
-`migrations/` currently participate in database initialization as well as upgrades;
-their numbers are internal storage revisions, not alternate webhook formats.
-The [JSON Schema](../schema/webhook.schema.json) is separate: it documents and
-validates the current request format and is still needed.
+**Start with a fresh V4 inbox.** `plan` and `apply --approve` create the current
+SQLite database from [one schema](../src/schema.sql). Databases from other receiver
+builds are refused without rewriting them; do not point this build at an existing
+inbox from another storage format.
+
+The [JSON Schema](../schema/webhook.schema.json) documents and validates webhook
+requests; it is separate from the receiver's database definition.
 
 ```sh
 git clone https://github.com/ComicBit/aurora-webhook-blueprint.git
@@ -42,11 +42,9 @@ Keep config, data and exports outside shared/synced folders. Managed paths
 must be private and non-symlinked, with trusted ancestors; use real paths
 (for example `/private/tmp`, not macOS `/tmp`).
 
-For an existing installation, stop the receiver and other administration
-first. Preserve a consistent private backup **including media and approved
-config**, and settle old pending deliveries before cutover. V4 permanence
-does not protect older retained history from its existing expiry scheduler.
-Do not re-encode or replay old requests. See [recovery safeguards](security.md).
+Before changing an initialized inbox's configuration, stop the receiver and other
+administration. Preserve a consistent private backup **including media and approved
+config**. Do not re-encode or replay pending requests. See [recovery safeguards](security.md).
 
 After reviewing the plan, initialize or activate it with the receiver stopped:
 

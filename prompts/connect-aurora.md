@@ -95,8 +95,9 @@ freezes deadlines, never renewed by edits/retries. Partial audio TTL is separate
 No client recording DELETE route: phone deletion does not delete receiver content.
 Use owner-offline v4-export/v4-delete only as authorized; copies/provider work/
 backups have separate deletion obligations. SQLite backup does NOT include media.
-Existing installs need matching protected SQLite/media/config backup and old pending
-settlement before cutover; no replay/re-encoding or retroactive permanence assumption.
+Initialize a fresh inbox from src/schema.sql through plan/apply, not by running SQL
+manually. Unsupported database formats are refused, never rewritten. Preserve
+matching SQLite/media/config backups for current inboxes; never re-encode pending requests.
 Reconcile ambiguous external effects before duplicate-risk repeat; cancellation
 cannot recall cloud work. Logical deletion is not forensic erasure.
 

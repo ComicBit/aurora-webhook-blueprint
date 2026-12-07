@@ -366,10 +366,11 @@ production. Use a fresh, separately approved private inbox for each trust bounda
 Company configs require `consumer_enabled:false`, `destinations:[]` and
 `webhook_v4.consumer_destinations:false`.
 
-Review `plan`, back up, stop the receiver, then explicitly `apply --approve` for
-the storage upgrade. `serve` never silently migrates or adopts an unapproved
-configuration. Full storage is refused rather than silently deleting permanent
-recordings. Changing a config file alone does not activate it.
+Review `plan`, then initialize the fresh inbox with `apply --approve`.
+Subsequent configuration changes also require offline approval. `serve` never
+adopts an unapproved configuration or rewrites an unsupported database.
+Full storage is refused rather than silently deleting permanent recordings.
+Changing a config file alone does not activate it.
 
 An authenticated **empty POST `/v4/check`** returns
 `{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}`.
@@ -419,18 +420,14 @@ media. Deletion erases managed content, not external copies or protected backups
 There is **no client recording DELETE route**: deleting a meeting on a phone does
 not delete the receiver's copy. Action-item DELETE removes only that item.
 
-For an existing inbox, an upgrade preserves stored tables and media references;
-it does not suspend previously configured expiry. Before changing senders,
-separately approve a protected capture of still-retained content **including
-media**, plus an explicit hold/archive decision. `backup` copies SQLite only,
-not audio. Already expired content cannot be recovered by choosing permanence.
-Never rewrite or replay queued requests to make them fit a different format.
+The receiver creates a fresh database from [one storage schema](../src/schema.sql).
+Unsupported databases are refused, not converted or adopted. Before changing an
+initialized inbox, preserve a consistent private backup **including media** and its
+approved config. `backup` copies SQLite only, not audio.
 
-The verified-email storage upgrade is additive and offline (`plan`, backup
-including media, then `apply --approve` with the receiver stopped). Existing
-event/audio email columns remain null: no profile lookup or retroactive fill can
-establish what an earlier proof said. Email clears with that event's payload or
-audio expiry/owner erasure; minimal stable-ID deduplication metadata can remain.
+Each event/audio initialization stores its first-admitted verified email.
+Email clears with that event's payload or audio expiry/owner erasure;
+minimal stable-ID deduplication metadata can remain.
 
 ## Optional personal folder and agent delivery
 
@@ -501,9 +498,8 @@ employee creates a different verified uploader; neither the body nor the origina
 company invitation can override it.
 
 For Business, IDs and email come only from the verified signed proof. Consumer
-has no verified employee identity/email; older stored events may have null email,
-which must not be reconstructed. This is attribution at first admission, not a
-live employee directory. `webhook_v4_audio.user_email` similarly records the
+has no verified employee identity/email. This is attribution at first admission,
+not a live employee directory. `webhook_v4_audio.user_email` similarly records the
 artifact's initialization proof, including audio-only recordings.
 
 The current materialized meeting is `webhook_v4_sessions.snapshot`; each

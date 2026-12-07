@@ -1,4 +1,4 @@
-//! V4 is a separate durable state machine; legacy receipts and bytes are never rewritten.
+//! Durable V4 recording state, authenticated ownership and receiver-local retention.
 use super::*;
 use crate::webhook_v4::Failure as V4Failure;
 use crate::webhook_v4::wire::{AudioDescriptor, Kind, Mutation, Payload, Snapshot};
@@ -37,7 +37,7 @@ fn identity(config: &Config, receiver: &str) -> Result<Option<Value>> {
     }))
 }
 
-fn check_legacy_identity(db: &Connection, expected: &Value) -> Result<()> {
+fn check_company_identity(db: &Connection, expected: &Value) -> Result<()> {
     let old: Option<String> = db.query_row(
         "SELECT binding FROM enterprise_identity WHERE singleton=1",
         [],
@@ -48,12 +48,11 @@ fn check_legacy_identity(db: &Connection, expected: &Value) -> Result<()> {
             expected["auth_mode"] == "operations",
             "Consumer V4 cannot adopt a bound Enterprise inbox"
         );
-        let old: Value =
-            serde_json::from_str(&old).context("unrecoverable legacy Enterprise identity")?;
+        let old: Value = serde_json::from_str(&old).context("invalid Enterprise identity")?;
         for key in ["profile", "typ", "iss", "aud", "org_id", "receiver_id"] {
             ensure!(
                 old[key] == expected[key],
-                "V4 and legacy Enterprise inbox identities differ"
+                "V4 and Enterprise inbox identities differ"
             );
         }
     }
@@ -68,7 +67,7 @@ fn check_identity(db: &Connection, config: &Config, require_bound: bool) -> Resu
     )?;
     let expected = identity(config, &local_receiver(db)?)?;
     if let Some(expected) = &expected {
-        check_legacy_identity(db, expected)?;
+        check_company_identity(db, expected)?;
         if let Some(current) = &current {
             ensure!(
                 serde_json::from_str::<Value>(current)? == *expected,
@@ -83,7 +82,7 @@ fn check_identity(db: &Connection, config: &Config, require_bound: bool) -> Resu
             ensure!(!occupied, "unbound V4 inbox cannot adopt retained state");
         }
     }
-    // Disabling V4 does not erase its pins or permit a different legacy profile.
+    // Disabling V4 does not erase its pins or permit a different company profile.
     if let Some(current) = &current {
         let value: Value = serde_json::from_str(current)?;
         if config.enterprise().is_some() {
@@ -107,7 +106,7 @@ fn check_identity(db: &Connection, config: &Config, require_bound: bool) -> Resu
                 "disabled V4 inbox identity mismatch"
             );
         }
-        check_legacy_identity(db, &value)?;
+        check_company_identity(db, &value)?;
     }
     Ok(expected.map(|v| v.to_string()))
 }

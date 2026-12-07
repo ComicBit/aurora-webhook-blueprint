@@ -1,11 +1,8 @@
 use crate::{config::Config, enterprise_auth::TrustProfile};
 use anyhow::{Context, Result, bail, ensure};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Serialize;
 use std::path::Path;
-
-const UNRECOVERABLE_LOCAL: &str = "unrecoverable legacy local identity";
-const MIGRATION: &str = include_str!("../migrations/003-enterprise-identity.sql");
 
 #[derive(Serialize)]
 struct Identity<'a> {
@@ -54,55 +51,6 @@ fn persist(db: &Connection, binding: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn migrate(db: &Connection, from_v2: bool, data_dir: &Path) -> Result<()> {
-    db.execute_batch(MIGRATION)?;
-    if !from_v2 {
-        return Ok(());
-    }
-    // v0.3.0 could only admit local proofs. Keep its approved local identity,
-    // even if Enterprise is being disabled by this very apply.
-    let (digest, snapshot): (String, String) = db.query_row(
-        "SELECT c.digest,c.snapshot FROM configurations c JOIN metadata m ON c.digest=m.value WHERE m.key='active_config'",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let old: Config = serde_json::from_str(&snapshot)?;
-    ensure!(
-        old.digest()? == digest,
-        "legacy approved configuration integrity failure"
-    );
-    ensure!(
-        old.enterprise_operations_v1.is_none(),
-        "unexpected Operations profile in legacy inbox"
-    );
-    if let Some(identity) = Identity::from_config(&old) {
-        return persist(db, &serde_json::to_string(&identity)?);
-    }
-    // Disabled legacy inboxes have no active pins. A single retained tenant is
-    // recoverable; replay state or a media directory only proves prior use.
-    let mut statement =
-        db.prepare("SELECT DISTINCT org_id,receiver_id FROM enterprise_sessions LIMIT 2")?;
-    let mut tenants = statement.query([])?;
-    let first = tenants
-        .next()?
-        .map(|r| Ok::<(String, String), rusqlite::Error>((r.get(0)?, r.get(1)?)))
-        .transpose()?;
-    if let Some((org, receiver)) = first {
-        if tenants.next()?.is_none() {
-            let identity = Identity::new(TrustProfile::Local, &org, &receiver);
-            return persist(db, &serde_json::to_string(&identity)?);
-        }
-    } else if db
-        .query_row("SELECT 1 FROM enterprise_replay LIMIT 1", [], |_| Ok(()))
-        .optional()?
-        .is_none()
-        && !media_exists(data_dir)?
-    {
-        return Ok(());
-    }
-    persist(db, UNRECOVERABLE_LOCAL)
-}
-
 pub(crate) fn bind_for_apply(db: &Connection, config: &Config, fresh: bool) -> Result<()> {
     let binding = current(db)?;
     let Some(identity) = Identity::from_config(config) else {
@@ -133,10 +81,6 @@ fn media_exists(data_dir: &Path) -> Result<bool> {
 }
 
 fn matches_binding(binding: &str, expected: &str) -> Result<()> {
-    ensure!(
-        binding != UNRECOVERABLE_LOCAL,
-        "legacy Enterprise inbox identity cannot be determined; use a fresh inbox"
-    );
     ensure!(
         binding == expected,
         "Enterprise inbox identity mismatch; use a separate inbox"

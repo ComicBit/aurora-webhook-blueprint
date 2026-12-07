@@ -28,39 +28,33 @@ fn ok(output: Output) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-fn remove_v4_schema(db: &Connection) {
-    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
-    let names: Vec<String> = db
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'webhook_v4_*'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    for name in names {
-        db.execute_batch(&format!("DROP TABLE \"{name}\";"))
-            .unwrap();
-    }
-    db.execute_batch("PRAGMA user_version=3;").unwrap();
-}
 fn v4_config() -> Value {
     json!({"data_dir":"data","min_free_bytes":0,"webhook_v4":{"auth_mode":"consumer","max_artifact_bytes":8388608,"features":{"recording.transcript":true,"recording.audio":false,"notes.title":true,"notes.summary":true,"notes.action_items":true,"business.sales":false}}})
 }
 
 #[test]
-fn offline_v4_upgrade_and_local_erasure_preserve_legacy_bytes_and_media() {
+fn fresh_v4_export_and_local_erasure_preserve_other_receiver_data() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let legacy = json!({"data_dir":"data","min_free_bytes":0});
-    ok(run(&root, &legacy, &["apply", "--approve"]));
+    let cfg = v4_config();
+    ok(run(&root, &cfg, &["apply", "--approve"]));
     let dbpath = root.join("data/inbox.sqlite3");
     let db = Connection::open(&dbpath).unwrap();
-    remove_v4_schema(&db);
-    let old = b"{\"synthetic\":\"retained legacy bytes\"}";
+    assert_eq!(
+        db.pragma_query_value(None, "application_id", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0x41555234
+    );
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let old = b"{\"synthetic\":\"retained receiver bytes\"}";
     let old_hash = hex::encode(Sha256::digest(old));
-    db.execute("INSERT INTO events(receipt_id,event_id,meeting_id,received_at,expires_at,metadata_expires_at,test,disposition,digest,raw) VALUES('legacy-receipt','legacy-event','legacy-meeting',1,4000000000,4000000300,1,'held',?1,?2)",params![old_hash,old.as_slice()]).unwrap();
+    db.execute("INSERT INTO events(receipt_id,event_id,meeting_id,received_at,expires_at,metadata_expires_at,test,disposition,digest,raw) VALUES('other-receipt','legacy-event','other-meeting',1,4000000000,4000000300,1,'held',?1,?2)",params![old_hash,old.as_slice()]).unwrap();
     let media = root.join("data/enterprise-media");
-    fs::create_dir(&media).unwrap();
+    fs::create_dir_all(&media).unwrap();
     fs::set_permissions(&media, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(media.join("legacy-held.bin"), b"synthetic protected media").unwrap();
     fs::set_permissions(
@@ -68,55 +62,6 @@ fn offline_v4_upgrade_and_local_erasure_preserve_legacy_bytes_and_media() {
         fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    drop(db);
-    let cfg = v4_config();
-    let before = run(
-        &root,
-        &cfg,
-        &[
-            "v4-export",
-            "30000000-0000-4000-8000-000000000001",
-            "--output",
-            "premature",
-        ],
-    );
-    assert!(!before.status.success());
-    assert!(String::from_utf8_lossy(&before.stderr).contains("offline schema upgrade"));
-    let protected_backup = root.join("protected-backup");
-    fs::create_dir(&protected_backup).unwrap();
-    fs::set_permissions(&protected_backup, fs::Permissions::from_mode(0o700)).unwrap();
-    ok(run(
-        &root,
-        &cfg,
-        &["backup", "--output", "protected-backup/before.sqlite3"],
-    ));
-    let backup = Connection::open(protected_backup.join("before.sqlite3")).unwrap();
-    assert_eq!(
-        backup
-            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        3
-    );
-    drop(backup);
-    ok(run(&root, &cfg, &["apply", "--approve"]));
-    let db = Connection::open(&dbpath).unwrap();
-    assert_eq!(
-        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        5
-    );
-    let preserved: (Vec<u8>, String) = db
-        .query_row(
-            "SELECT raw,digest FROM events WHERE event_id='legacy-event'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(preserved, (old.to_vec(), old_hash));
-    assert_eq!(
-        fs::read(media.join("legacy-held.bin")).unwrap(),
-        b"synthetic protected media"
-    );
     let raw = include_bytes!("../fixtures/webhook-v4/session.json");
     let snapshot: Value = serde_json::from_slice(raw).unwrap();
     let session = snapshot["session_id"].as_str().unwrap();
@@ -303,120 +248,5 @@ async fn normal_binary_mounts_v4_without_enabling_the_legacy_consumer_route() {
     assert_eq!(
         fs::read(root.join("normal-binary-export/event-1.json")).unwrap(),
         raw
-    );
-}
-
-#[test]
-fn offline_email_upgrade_preserves_existing_bytes_and_never_backfills_identity() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    let cfg = v4_config();
-    ok(run(&root, &cfg, &["apply", "--approve"]));
-    let dbpath = root.join("data/inbox.sqlite3");
-    let db = Connection::open(&dbpath).unwrap();
-    let raw = include_bytes!("../fixtures/webhook-v4/session.json");
-    let snapshot: Value = serde_json::from_slice(raw).unwrap();
-    let session = snapshot["session_id"].as_str().unwrap();
-    let event = snapshot["event_id"].as_str().unwrap();
-    let receiver: String = db
-        .query_row(
-            "SELECT value FROM metadata WHERE key='receiver_id'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let owner = serde_json::to_string(
-        &json!({"auth_mode":"consumer","receiver_id":receiver,"org_id":null,"user_id":null}),
-    )
-    .unwrap();
-    db.execute("INSERT INTO webhook_v4_sessions(session_id,owner,latest_revision,snapshot,state,admitted_at,completed_at) VALUES(?1,?2,1,?3,'live',1,1)",
-        params![session,owner,raw.as_slice()]).unwrap();
-    db.execute("INSERT INTO webhook_v4_events(event_id,session_id,revision,owner,body_sha256,method,path,raw,received_at) VALUES(?1,?2,1,?3,?4,'POST','/v4/sessions',?5,1)",
-        params![event,session,owner,hex::encode(Sha256::digest(raw)),raw.as_slice()]).unwrap();
-    db.execute("INSERT INTO webhook_v4_audio(session_id,artifact_id,length,sha256,media_type,storage_id,reserved_bytes,state,admitted_at,expires_at) VALUES(?1,'60000000-0000-4000-8000-000000000001',3,?2,'audio/wav','00000000000000000000000000000001',3,'uploading',1,9223372036854775807)",
-        params![session,hex::encode(Sha256::digest(b"abc"))]).unwrap();
-    db.execute_batch(
-        "DROP TRIGGER webhook_v4_event_email; DROP TRIGGER webhook_v4_audio_email;
-        ALTER TABLE webhook_v4_events DROP COLUMN user_email;
-        ALTER TABLE webhook_v4_audio DROP COLUMN user_email; PRAGMA user_version=4;",
-    )
-    .unwrap();
-    let media = root.join("data/enterprise-media");
-    fs::create_dir_all(&media).unwrap();
-    fs::set_permissions(&media, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(
-        media.join("protected-history.bin"),
-        b"synthetic untouched media",
-    )
-    .unwrap();
-    fs::set_permissions(
-        media.join("protected-history.bin"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
-    drop(db);
-    let refused = run(
-        &root,
-        &cfg,
-        &["v4-export", session, "--output", "before-upgrade"],
-    );
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("offline attribution upgrade"));
-    ok(run(&root, &cfg, &["backup", "--output", "before.sqlite3"]));
-    let backup = Connection::open(root.join("before.sqlite3")).unwrap();
-    assert_eq!(
-        backup
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        4
-    );
-    drop(backup);
-    ok(run(&root, &cfg, &["apply", "--approve"]));
-    let db = Connection::open(&dbpath).unwrap();
-    assert_eq!(
-        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .unwrap(),
-        5
-    );
-    let preserved: (Vec<u8>, Option<String>, String) = db
-        .query_row(
-            "SELECT raw,user_email,owner FROM webhook_v4_events WHERE event_id=?1",
-            [event],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert_eq!(preserved, (raw.to_vec(), None, owner));
-    let audio_email: Option<String> = db
-        .query_row(
-            "SELECT user_email FROM webhook_v4_audio WHERE session_id=?1",
-            [session],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(audio_email, None);
-    assert!(
-        db.execute(
-            "UPDATE webhook_v4_events SET user_email='invented@example.test' WHERE event_id=?1",
-            [event]
-        )
-        .is_err()
-    );
-    drop(db);
-    ok(run(
-        &root,
-        &cfg,
-        &["v4-export", session, "--output", "after-upgrade"],
-    ));
-    assert_eq!(
-        fs::read(root.join("after-upgrade/event-1.json")).unwrap(),
-        raw
-    );
-    let ledger = fs::read_to_string(root.join("after-upgrade/events.jsonl")).unwrap();
-    let retained: Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
-    assert!(retained["verified_user_email"].is_null());
-    assert_eq!(
-        fs::read(media.join("protected-history.bin")).unwrap(),
-        b"synthetic untouched media"
     );
 }

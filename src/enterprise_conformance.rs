@@ -16,7 +16,6 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -535,7 +534,7 @@ async fn operations_conformance_pin_rotation_survives_disable_and_backup_but_pro
 }
 
 #[test]
-fn operations_conformance_refuses_local_legacy_consumer_and_orphan_store_adoption() {
+fn operations_conformance_refuses_local_pin_consumer_and_orphan_store_adoption() {
     let pack = pack();
     let (_scratch, root) = scratch();
     let operations = config(&root, &pack, "staging_overlap");
@@ -547,24 +546,6 @@ fn operations_conformance_refuses_local_legacy_consumer_and_orphan_store_adoptio
     apply(&local);
     assert_apply_refused(&operations, "identity mismatch");
 
-    // Recreate the v0.3.0 schema for its offline migration, using its approved local snapshot.
-    let db = Connection::open(local.data_dir.join("inbox.sqlite3")).unwrap();
-    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
-    let v4_tables: Vec<String> = db
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'webhook_v4_*'")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    for table in v4_tables {
-        db.execute_batch(&format!("DROP TABLE \"{table}\";"))
-            .unwrap();
-    }
-    db.execute_batch("DROP TABLE enterprise_identity; PRAGMA user_version=2;")
-        .unwrap();
-    drop(db);
-    assert_apply_refused(&operations, "identity mismatch");
     let mut disabled = local.clone();
     disabled.enterprise_local_v1 = None;
     apply(&disabled);
