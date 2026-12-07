@@ -24,6 +24,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(crate) mod v4;
+
 pub(crate) const MEDIA_DIRECTORY: &str = "enterprise-media";
 const RECORD_CHARGE: u64 = 4096; // Receipt, indexes, and at most one session row.
 const REPLAY_CHARGE: u64 = 1024; // Bounded replay row/index plus write headroom.
@@ -216,6 +218,7 @@ pub(crate) struct EnterpriseStore {
     data: OwnedFd,
     media: Option<OwnedFd>,
     min_free_bytes: u64,
+    global_limits: (u64, u64),
     cleanup_cursor: String,
 }
 
@@ -259,7 +262,7 @@ impl EnterpriseStore {
         let settings = config.enterprise().map(|(_, settings)| settings.clone());
         let media = match fs::openat(&data, MEDIA_DIRECTORY, DIRECTORY_FLAGS, Mode::empty()) {
             Ok(fd) => Some(fd),
-            Err(Errno::NOENT) if settings.is_none() => None,
+            Err(Errno::NOENT) if settings.is_none() && config.webhook_v4.is_none() => None,
             Err(Errno::NOENT) => {
                 fs::mkdirat(&data, MEDIA_DIRECTORY, Mode::from_raw_mode(0o700))?;
                 Some(fs::openat(
@@ -289,6 +292,7 @@ impl EnterpriseStore {
             data,
             media,
             min_free_bytes: config.min_free_bytes,
+            global_limits: (config.max_storage_bytes, u64::from(config.max_records)),
             cleanup_cursor: String::new(),
         })
     }
@@ -341,7 +345,14 @@ impl EnterpriseStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let prepare = || -> Result<Prepared, Failure> {
             prune_replay(&tx, at)?;
-            bind_proof(&tx, settings, &self.data, self.min_free_bytes, &proof)?;
+            bind_proof(
+                &tx,
+                settings,
+                &self.data,
+                self.min_free_bytes,
+                self.global_limits,
+                &proof,
+            )?;
             let Some(event) = find_event(&tx, &proof.event_id)? else {
                 return match request {
                     Request::Admit { manifest, raw } => admit(
@@ -349,6 +360,7 @@ impl EnterpriseStore {
                         settings,
                         &self.data,
                         self.min_free_bytes,
+                        self.global_limits,
                         proof,
                         manifest,
                         raw,
@@ -464,11 +476,13 @@ impl EnterpriseStore {
             return Ok(event.receipt);
         }
         let usage = usage(&self.db)?;
+        let unwritten = v4::shared_usage(&self.db)?
+            .map_or(usage.unwritten_bytes, |(_, _, unwritten)| unwritten);
         let prior_file = open_part(media, &names.part, received)?;
         if !has_headroom(
             &self.data,
             self.min_free_bytes,
-            usage.unwritten_bytes.saturating_add(RECORD_CHARGE),
+            unwritten.saturating_add(RECORD_CHARGE),
         )? {
             return Err(Failure::Full);
         }
@@ -787,6 +801,7 @@ fn bind_proof(
     settings: &EnterpriseConfig,
     data: &OwnedFd,
     min_free_bytes: u64,
+    global_limits: (u64, u64),
     proof: &Proof,
 ) -> Result<(), Failure> {
     let bound = proof.binding_digest();
@@ -798,9 +813,11 @@ fn bind_proof(
         return if same { Ok(()) } else { Err(Failure::Conflict) };
     }
     let used = usage(db)?;
+    let shared = v4::shared_usage(db)?;
     // A previous uncommitted suffix can occupy part of the still-reserved audio.
     // Allow a fresh proof to reach chunk recovery before counting that reservation.
     if used.replay_records >= replay_cap(settings)
+        || shared.is_some_and(|(bytes, _, _)| bytes.saturating_add(REPLAY_CHARGE) > global_limits.0)
         || !has_headroom(data, min_free_bytes, REPLAY_CHARGE)?
     {
         return Err(Failure::Full);
@@ -818,6 +835,7 @@ fn admit(
     settings: &EnterpriseConfig,
     data: &OwnedFd,
     min_free_bytes: u64,
+    global_limits: (u64, u64),
     proof: Proof,
     manifest: Manifest,
     raw: Bytes,
@@ -847,7 +865,16 @@ fn admit(
     }
     let payload_bytes = raw.len() as u64 + audio_length;
     let used = usage(db)?;
+    let shared = v4::shared_usage(db)?;
+    let unwritten = shared.map_or(used.unwritten_bytes, |(_, _, unwritten)| unwritten);
     if used.records >= u64::from(settings.max_records)
+        || shared.is_some_and(|(bytes, records, _)| {
+            bytes
+                .saturating_add(payload_bytes)
+                .saturating_add(RECORD_CHARGE)
+                > global_limits.0
+                || records >= global_limits.1
+        })
         || used
             .payload_bytes
             .saturating_add(payload_bytes)
@@ -856,7 +883,7 @@ fn admit(
         || !has_headroom(
             data,
             min_free_bytes,
-            used.unwritten_bytes
+            unwritten
                 .saturating_add(payload_bytes)
                 .saturating_add(RECORD_CHARGE),
         )?

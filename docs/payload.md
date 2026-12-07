@@ -1,12 +1,11 @@
-# Payload contract and quality assessment
+# Legacy Consumer V1 payload contract
 
-The consumer webhook targets Aurora's `meeting.completed` JSON, schema major 1.
-Reviewed 2026-10-31. All examples are synthetic. The consumer webhook sends no
-audio and does not verify employee identities. The distinct [Company Sync
-contract](company-sync.md) covers proof-bound uploaders, structured V3 transcripts,
-audio and outcomes; it does not extend or replace this Consumer schema. See the
-[V3 timing/speaker guide](../examples/company-sync/README-v3.md) and the separate
-[captured-and-sanitized V2 example](../examples/company-sync/README.md).
+For the unified recording protocol, use [Webhook V4](webhook-v4.md).
+This page documents the retained `POST /webhooks/aurora` Consumer V1 drain contract,
+not the V4 payload or authentication preimage. Consumer V1 sends no audio and
+does not verify employee identities. Legacy [Company Sync V1–V3](company-sync.md)
+remains separate; pending old requests retain their original routes and bytes.
+Do not convert old events to V4 or infer coordinated runtime activation from source.
 
 ## Envelope and delivery
 

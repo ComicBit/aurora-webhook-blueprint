@@ -224,6 +224,39 @@ impl Verifier {
             audience,
         })
     }
+    /// Signature-only entry point for the separately versioned strict V4 claims.
+    pub(crate) fn v4_payload(&self, headers: &HeaderMap) -> Option<Vec<u8>> {
+        let mut values = headers.get_all(AUTHORIZATION).iter();
+        let value = values.next()?.to_str().ok()?;
+        let (scheme, token) = value.split_once(' ')?;
+        if values.next().is_some()
+            || !scheme.eq_ignore_ascii_case("Bearer")
+            || token.len() > TOKEN_LIMIT
+        {
+            return None;
+        }
+        let mut pieces = token.split('.');
+        let protected = pieces.next()?;
+        let payload = pieces.next()?;
+        let signature = pieces.next()?;
+        if pieces.next().is_some() {
+            return None;
+        }
+        let mut scratch = [0; TOKEN_LIMIT / 4 * 3];
+        let Object(header): Object<ProtectedHeader<'_>> =
+            serde_json::from_slice(decode(protected, &mut scratch)?).ok()?;
+        if header.alg != "EdDSA" || header.typ != self.token_type {
+            return None;
+        }
+        let key = self.keys.get(header.kid.as_ref())?;
+        UnparsedPublicKey::new(&ED25519, key)
+            .verify(
+                &token.as_bytes()[..token.len() - signature.len() - 1],
+                &decode_fixed::<64>(signature)?,
+            )
+            .ok()?;
+        Some(decode(payload, &mut scratch)?.to_vec())
+    }
 
     pub(crate) fn verify(&self, headers: &HeaderMap, at: i64) -> Option<Proof> {
         let mut values = headers.get_all(AUTHORIZATION).iter();

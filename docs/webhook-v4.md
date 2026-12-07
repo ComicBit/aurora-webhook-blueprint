@@ -1,0 +1,336 @@
+# Aurora Webhook V4
+
+One recording format, one set of paths, two explicitly configured authentication modes.
+Consumer uses its existing private signing credentials; Business uses pinned Operations
+proofs and per-field disclosures. Neither mode falls back to the other.
+
+This is **source support, not a live rollout**. V4 is opt-in. Building or publishing
+this repository does not enable a native sender, activate an Operations receiver,
+change a private ingress, or prove a phone delivery. Old tagged receiver binaries do
+not provide V4. The legacy [Consumer V1](payload.md) and [Company Sync V1–V3](company-sync.md)
+paths remain available for draining their original pending deliveries.
+
+## See the payload first
+
+Open the [formatted initial recording](../examples/webhook-v4/session.json).
+It contains three transcript rows, an overlap, a newline, a known recording-local
+speaker and an unknown speaker. The dialogue, names, IDs and values are synthetic.
+It is not a reconstruction of a private recording or a captured V4 upload.
+The [compact conformance fixture](../fixtures/webhook-v4/session.json) has the same
+values, but different whitespace. Sign/hash the exact bytes you actually send.
+
+An initial recording does not wait for generated notes. If notes arrive later,
+send the [notes update](../examples/webhook-v4/notes-update.json) as revision2.
+The other examples form an ordered continuation:
+
+| Revision | Method and path suffix after `/v4/sessions/{session_id}` | Example |
+| --- | --- | --- |
+| 1 | `POST /v4/sessions` (initial, not a suffix) | [Recording](../examples/webhook-v4/session.json) |
+| 2 | `PATCH /notes` | [Generated title and summary](../examples/webhook-v4/notes-update.json) |
+| 3 | `PATCH /speakers/2` | [Rename](../examples/webhook-v4/speaker-rename.json) |
+| 4 | `POST /notes/action-items` | [Add stable item1](../examples/webhook-v4/action-add.json) |
+| 5 | `PATCH /notes/action-items/1` | [Mark item1 complete](../examples/webhook-v4/action-toggle.json) |
+| 6 | `DELETE /notes/action-items/1` | [Remove item1](../examples/webhook-v4/action-remove.json) |
+| 7 | `PATCH /extensions/business.sales` | [Explicit sale, Business only](../examples/webhook-v4/sales-update.json) |
+| 8 | `PATCH /extensions/business.sales` | [Clear an answer changed to Unknown/Skip](../examples/webhook-v4/sales-clear.json) |
+| 9 | `PUT /transcript` | [Replace all rows and labels atomically](../examples/webhook-v4/transcript-replacement.json) |
+
+These are example requests, not a statement that these operations were executed
+against a live receiver. The sale requires its own permission; it is not part of
+Consumer delivery.
+
+## Initial recording and exact text
+
+`POST /v4/sessions` requires `version:4`, canonical lowercase non-nil UUID
+`event_id` and `session_id`, `revision:1` and `duration_seconds`. The duration is
+from the closed recording extent, not the last transcript row. `recorded_at` is
+optional RFC3339 with an explicit timezone; omit it if the actual recording start
+is unavailable. Never substitute save/import time or send null.
+
+Optional `transcript`, `speakers`, `speaker_count`, `languages`, `notes` and
+`extensions` are absent when unavailable or disabled. A recording with only its
+identity/duration shell is valid: notes may be pending, transcription disabled,
+or audio the only selected content. Silence needs no invented transcript.
+An explicit empty transcript array means known empty, not missing.
+
+Each transcript row has required `start`, `end`, `speaker` and `text`:
+
+- Offsets are **seconds on the millisecond grid**, relative to this recording.
+  They are not sample coordinates or wall-clock timestamps.
+- `0 <= start < end <= duration_seconds`. Starts are nondecreasing. Tied starts
+  and overlapping tracks are valid; text is never merged to remove overlap.
+- `speaker` is a stable recording-local positive integer or explicit `null`
+  for unknown. It is not a user account, persistent diarization ID or verified person.
+- `text` is preserved, including whitespace, empty strings, Unicode and newlines.
+  No internal segment UUID, sample rate or duplicate flattened transcript is sent.
+- Native converts its 16kHz clock outward: start milliseconds=floor(start sample/16),
+  end milliseconds=ceil(end sample/16), duration milliseconds=ceil(closed samples/16).
+  Divide by1000 for the wire. This preserves positive sub-millisecond spans but
+  **does not preserve sub-millisecond precision**. The receiver parses decimals
+  without an f64 round trip, up to 9,007,199,254,740,991 milliseconds.
+
+`speakers` maps canonical positive-decimal keys to supplied nonblank labels.
+Labels are optional; numeric transcript references can exist without names.
+Never guess a name from the authenticated uploader. `speaker_count`, when supplied,
+is at least the distinct union of assigned references and registry entries, not
+necessarily the largest ID. Missing count means unknown, not zero.
+
+`notes` may contain `title`, `summary` and `action_items:[{id,text,completed}]`.
+Stable positive integer action IDs belong only to this recording. Removed IDs
+must never be reused. Missing notes are not an empty or failed generated summary.
+No title, summary, outcome or zero amount is fabricated when absent.
+
+## Edits, clearing and conflict handling
+
+Every metadata mutation has a fresh `event_id` and the **next sequential recording
+revision**. Metadata progresses independently of audio. The receiver commits the
+current snapshot, original request, digest, verified owner, receipt and action-ID
+high-water mark atomically before success.
+
+| Method | Exact path | Body fields in addition to `event_id`, `revision` |
+| --- | --- | --- |
+| `PUT` | `/v4/sessions/{id}/transcript` | `transcript`, optional `speakers`, `speaker_count`, `languages` |
+| `PATCH` | `/v4/sessions/{id}/speakers/{speaker_id}` | `name` |
+| `PATCH` | `/v4/sessions/{id}/notes` | supplied `title` and/or `summary` |
+| `POST` | `/v4/sessions/{id}/notes/action-items` | `id`, `text`, `completed` |
+| `PATCH` | `/v4/sessions/{id}/notes/action-items/{item_id}` | supplied `text` and/or `completed` |
+| `DELETE` | `/v4/sessions/{id}/notes/action-items/{item_id}` | no additional fields; signed JSON body still required |
+| `PATCH` | `/v4/sessions/{id}/extensions/business.sales` | supplied `completed`, `amount`, `currency` |
+
+Transcript PUT replaces the **whole** transcript. Supplied speaker registry,
+languages and count change with assignments in the same transaction; omission
+leaves those fields unchanged. `transcript:[]` clears rows, not the recording.
+No null transcript/registry/array is accepted.
+
+PATCH omission means unchanged. Ordinary field clearing is limited to notes
+`title`/`summary` and paired sale `amount`/`currency` nulls; the one full-sale removal form is below. Empty text is real text, not
+an implicit clear. Action text/completed never accept null. Notes PATCH cannot
+bulk-replace action items; use their stable-ID endpoints.
+Speaker rename may create a supplied label for an already assigned recording-local
+ID with no prior label; an ID absent from both registry and assignments is404.
+
+`business.sales` requires an explicitly supplied boolean answer when first created.
+Optional amount and currency occur together and only when `completed:true`.
+Amount is an unsigned exact decimal string, up to19 integral and9 fractional
+digits, no exponent/leading zeros; currency is three uppercase letters. Native
+can preserve its nonnegative Int64 minor units and0–4 scale without floating-point
+conversion. Changing a priced sale to false requires explicit `amount:null` and
+`currency:null`; omitted scalars are never silently erased. Unknown feature IDs
+are rejected, not stored as unreviewed content.
+
+If a previously answered sale changes to Unknown/Skip, send all three explicit
+nulls: `completed:null,amount:null,currency:null`. This one removal form atomically
+removes `business.sales`; it does not retain a null, negative or zero answer.
+Other `completed:null` forms are invalid. Initial unanswered sales stay omitted.
+Removing the extension still needs sales permission and manifest/outcome scopes,
+and never authorizes deleting a recording.
+
+A successful new metadata request returns201 with
+`{version:4,event_id,session_id,revision,body_sha256,state:"complete"}`.
+An exact retry returns200 and the original receipt/revision, even after later edits.
+Retries do not repeat effects or renew retention. Changed bytes, method, path,
+session or owner under an existing event ID conflict409. Skipped/stale revisions
+also conflict409 without changing the snapshot. Persist the original request and
+retry it unchanged; do not generate a new event after an ambiguous acknowledgement.
+
+## Audio has no metadata revision
+
+Consumer audio is disabled. Business audio needs its commercial entitlement,
+explicit receiver opt-in and `recording.audio` disclosure. There is one immutable
+artifact per recording. Audio may start before metadata; only an authenticated
+revision0 session shell is created. The later initial recording binds the same owner.
+
+| Method | Exact path | Body |
+| --- | --- | --- |
+| `POST` | `/v4/sessions/{id}/audio` | `{artifact_id,length,sha256,media_type}` |
+| `GET` | `/v4/sessions/{id}/audio` | empty |
+| `PUT` | `/v4/sessions/{id}/audio/chunks/{index}` | raw chunk |
+| `POST` | `/v4/sessions/{id}/audio/complete` | empty |
+
+Artifact UUID and lowercase SHA256 are canonical; media type is `audio/mp4` or
+`audio/wav`. Chunk index is zero-based, canonical decimal. Chunks are fixed1MiB,
+except the exact last remainder. Send `Content-Type: application/octet-stream`,
+`X-Aurora-Chunk-SHA256` and exact `Content-Range: bytes START-END/TOTAL` (inclusive end).
+Only the next contiguous chunk is admitted. An exact committed retry is compared
+with stored bytes and succeeds; changed bytes or an ahead-of-offset chunk conflict.
+
+Every audio proof's `event_id` must equal the **stored artifact UUID**, including
+status/chunk/complete before any receipt or write. Auth binds method, route/index
+and raw chunk hash. The receiver validates range against immutable length/index.
+Full length, full SHA256 and durable no-replace media publication precede completion.
+Metadata edits never consume an audio revision, change the descriptor or block resume.
+
+Audio receipt200/201 contains `version`, `session_id`, `artifact_id`, `state`,
+`received_bytes`, `length`, `sha256`, `chunk_size:1048576` and nullable `expires_at`
+(unix seconds). Init creation is201; exact retry/status/chunk/complete are200.
+Partial expiry is terminal410, even for the same descriptor; no automatic reset,
+replacement artifact or replay is authorized. Receipts never contain audio bytes.
+Expired audio-only session/artifact identities remain charged tombstones until an
+explicit owner erasure decision; partial expiry is not authority to recycle them.
+
+## Authentication and the database user
+
+V4 is configured for **one** auth mode per inbox. The receiver does not try a
+Consumer HMAC after a failed Operations proof, or infer authority from a bearer
+shape, manifest, transcript speaker or company invitation requester.
+
+Consumer keeps the existing app signing key and optional independently configured
+bearer. Existing webhook headers are used, but only a `v4,<base64-signature>` entry
+is accepted on V4. HMAC-SHA256 covers this exact UTF8 string (LF between fields,
+no terminal LF):
+
+```text
+aurora-webhook-v4
+UPPERCASE_METHOD
+EXACT_CANONICAL_APPLICATION_ROUTE
+LOWERCASE_SHA256_OF_RAW_BODY
+WEBHOOK_ID
+WEBHOOK_TIMESTAMP
+```
+
+Metadata webhook-id equals its event UUID. Timestamp is canonical nonnegative
+integer seconds with300s freshness. The old `v1` preimage is accepted only on its
+old route, never as V4 fallback. A Consumer credential proves credential possession,
+not an employee UUID; its local receiver owner is not relabelled as a named user.
+
+Business uses pinned Ed25519 Operations DATA claims `v:2,contract_version:4`,
+existing environment-specific `typ`/issuer/audience, exact org/receiver/user/session/event,
+method/path/body hash, all six effective `features`, activated `binding_sha256`,
+scopes, jti and time claims (maximum300seconds). Only verified signed `org_id`
+and employee `user_id` become database attribution. The meeting body contains
+neither. Keep attribution separate from the current snapshot and original event bytes.
+
+The six permission keys are `recording.transcript`, `recording.audio`, `notes.title`,
+`notes.summary`, `notes.action_items`, `business.sales`. Every supplied/cleared field
+requires its own permission; speaker registry/count/languages/rename require transcript.
+Signed permissions must also fit receiver-owner local approval. A grant for an opaque
+hash alone is not blanket meeting-content authorization. Operations computes permissions
+from active membership/device/app/contract and explicit disclosures, never client flags.
+
+Native grant requests contain only
+`{protocolVersion:4,receiverId,sessionId,eventId,method,path,bodySha256}`.
+No transcript, notes, audio, client feature list or binding authority enters that
+control plane. Metadata uses manifest scope (sales also outcome); audio uses audio
+scope without a metadata revision. Device proofs still bind the exact grant bytes.
+
+Canonical routes start at `/v4`, without query, encoding aliases, duplicate/trailing
+slashes or dot components. Preserve a configured ingress base prefix in transport,
+but strip it once before routing; never derive a signed path from forwarded headers.
+The same target/content cannot be authorized for a different operation.
+
+## Configure, qualify, then separately activate
+
+V4 receiver intake is disabled unless `webhook_v4` is explicitly present in an
+offline-approved configuration. Consumer example, added to the existing private
+configuration (the six choices are explicit, not inferred):
+
+```json
+{
+  "webhook_v4": {
+    "auth_mode": "consumer",
+    "features": {
+      "recording.transcript": true,
+      "recording.audio": false,
+      "notes.title": true,
+      "notes.summary": true,
+      "notes.action_items": true,
+      "business.sales": false
+    },
+    "retention_seconds": null,
+    "upload_ttl_seconds": 86400,
+    "max_artifact_bytes": 268435456
+  }
+}
+```
+
+Consumer needs its own inbox; Business selects `auth_mode:"operations"` and keeps
+its independently authenticated `enterprise_operations_v1` public pins and identity.
+V4 does not rename that legacy trust configuration or accept lab keys as company keys.
+Review `plan`, back up, stop the receiver, then explicitly `apply --approve` for the
+schema4 upgrade. `serve` never silently migrates or adopts an unapproved configuration.
+The global logical/free-space/record/concurrency limits still apply. Admission refuses
+full storage rather than silently deleting permanently retained meetings.
+
+An authenticated **empty POST `/v4/check`** returns only
+`{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}` and performs
+no session, replay or media write. Operations CHECK is a distinct sole-check claim
+shape: no user/session/event/features/binding. It cannot authorize DATA and DATA
+cannot authorize CHECK. Healthz or legacy check says nothing about V4 support.
+
+Operations qualification observes the exact deployment-controlled allowlisted
+URL/environment/org/receiver, refuses redirects, and stores the returned binding
+with the exact settings revision. An owner-entered URL or app-reported success is
+not qualification. **Qualification is not activation.** Activation additionally
+requires reviewed legacy-drained/migrated evidence. Only an activated exact tuple
+can advertise4 to a native policy request with `X-Aurora-Webhook-Version:4`.
+Legacy version headers cannot select4; after activation old grants stop for that
+receiver, so drain/migration must happen first.
+
+The binding digest is domain-separated SHA256 over deterministic nonsecret approved
+V4 features/retention/limits and pinned trust/receiver identity, not credentials,
+paths or timestamps. Operations resolves it from the activation record; every DATA
+proof must match the receiver's current approved binding before any data receipt.
+Changing URL, identity, features, contract or trust/settings requires requalification
+and separate reactivation. Source publication alone does neither.
+
+## Retention, export and legacy preservation
+
+Completed V4 metadata and audio are **permanent by default** (`retention_seconds:null`).
+The old Consumer seven-day default and finite legacy Enterprise settings do not
+silently apply to V4. A receiver owner may explicitly approve finite V4 retention.
+Its completion deadline is frozen, not renewed by retries/edits. Partial audio has
+its own bounded upload TTL; partial cleanup does not erase the metadata snapshot.
+
+Receiver-owner offline commands `v4-export SESSION --output NEW_DIRECTORY` and
+`v4-delete SESSION --approve` use the existing owner lock. Export distinguishes
+current snapshot, exact original requests/digests, verified identity and completed
+media. Deletion erases managed content, not external copies or protected backups.
+There is **no client recording DELETE route**: deleting a meeting on a phone does
+not delete the receiver's copy. Action-item DELETE removes only that item.
+
+A schema upgrade preserves old tables/bytes/media references; it does not stop the
+old retention scheduler. Before a cutover that claims historical preservation,
+separately approve a protected capture of still-retained legacy history **including
+media**, plus an explicit receiver-owner hold/archive decision. Existing `backup`
+is SQLite-only, not an audio archive. No content already expired can be recovered
+by selecting V4 permanence. Keep pending old requests on their exact old routes
+and bytes until settled; never auto-reencode an old body as4 or reset its IDs.
+
+Legacy folder/agent destination processing remains on the legacy inbox workflow.
+V4 intake retains the recording for explicit owner export; it does not silently
+share it with an old downstream provider/destination. Inference and any external
+processing need separate content and authority approval.
+
+## Failure handling
+
+Invalid schema/path400; failed authentication401; denied field/feature403;
+missing target404; revision/descriptor/idempotency conflict409; expired partial or
+erased content410; oversized body/artifact413; unsupported content type/encoding415;
+digest mismatch422; busy429 (`Retry-After:1`); unavailable503; full storage507.
+JSON bodies are limited to1MiB, chunks to1MiB; body timeout15s. Never treat a mock,
+a qualification check, a published source example or a status receipt as a real
+phone recording proof. Native install, runtime activation and production acceptance
+remain separate checks.
+
+## Read-only database attribution example
+
+The original request contains no authenticated user fields. This read-only query
+shows the separate proof-derived owner alongside each original request digest:
+
+```sql
+SELECT e.session_id, e.event_id, e.revision, e.method, e.path, e.body_sha256,
+       json_extract(e.owner, '$.auth_mode') AS auth_mode,
+       json_extract(e.owner, '$.org_id') AS verified_org_id,
+       json_extract(e.owner, '$.user_id') AS verified_employee_id
+FROM webhook_v4_events AS e
+ORDER BY e.received_at, e.revision;
+```
+
+In Business mode the organization/employee UUIDs are copied only from the verified
+signed proof. In Consumer mode they are null; no employee is invented from the
+local computer or a speaker label. The current materialized meeting is
+`webhook_v4_sessions.snapshot`; each `webhook_v4_events.raw` is a different original
+request with its own digest/method/path and revision. Never call the current
+snapshot the original signed payload. Offline export writes `snapshot.json`,
+exact `event-REVISION.json` files, a separate `events.jsonl` attribution/digest
+ledger, optional completed `audio.bin` and a final `receipt.json`.

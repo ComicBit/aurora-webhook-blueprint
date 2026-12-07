@@ -1,14 +1,14 @@
 # Run your first Aurora webhook inbox
 
-Start with a private consumer inbox, then add a folder or an approved agent
-destination. **The default makes no model call.** You do not need a model
-account to receive and inspect events. These steps apply to the current Rust
-source unless marked as a tagged binary or historical release.
+For the shared recording payload, ordered edits and separate audio transfer,
+start with [Webhook V4](webhook-v4.md). V4 intake is explicit opt-in; its source
+support does not activate a native sender or Operations receiver.
 
-**Company onboarding:** use [Company Sync](company-sync.md), its structured
-[V3 timing/speaker contract](../examples/company-sync/README-v3.md) and
-[capture-derived V2/database examples](../examples/company-sync/README.md).
-The Consumer HMAC/bearer setup below is not Company Sync authentication.
+The steps below retain the **legacy Consumer V1** private inbox and optional
+folder/agent workflow for compatibility. The default makes no model call and
+needs no model account. Legacy [Company Sync V1–V3](company-sync.md) uses separate
+Operations authentication. Drain or explicitly migrate old pending requests;
+do not re-encode them or assume their finite retention becomes V4 permanence.
 
 
 ## What you need

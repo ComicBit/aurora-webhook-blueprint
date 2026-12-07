@@ -29,6 +29,8 @@ pub struct Config {
     pub enterprise_local_v1: Option<EnterpriseConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enterprise_operations_v1: Option<OperationsConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) webhook_v4: Option<crate::webhook_v4::Settings>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -49,6 +51,7 @@ impl Default for Config {
             consumer_enabled: true,
             enterprise_local_v1: None,
             enterprise_operations_v1: None,
+            webhook_v4: None,
         }
     }
 }
@@ -296,11 +299,14 @@ impl Config {
         );
         let enterprise = self.enterprise();
         ensure!(
-            self.consumer_enabled || enterprise.is_some(),
+            self.consumer_enabled || enterprise.is_some() || self.webhook_v4.is_some(),
             "at least one webhook intake must be enabled"
         );
         if let Some((_, settings)) = enterprise {
             settings.validate()?;
+        }
+        if let Some(settings) = &self.webhook_v4 {
+            settings.validate(self)?;
         }
         ensure!(
             (1..=315360000).contains(&self.retention_seconds),

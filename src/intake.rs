@@ -13,6 +13,13 @@ pub struct Secrets {
     bearer: Option<Vec<u8>>,
 }
 impl Secrets {
+    #[cfg(test)]
+    pub(crate) fn v4_test_credentials(key: [u8; 32], bearer: Option<&str>) -> Self {
+        Self {
+            key: key.to_vec(),
+            bearer: bearer.map(|b| format!("Bearer {b}").into_bytes()),
+        }
+    }
     pub fn load() -> Result<Self> {
         let secret = std::env::var("AURORA_WEBHOOK_SECRET")
             .map_err(|_| anyhow::anyhow!("AURORA_WEBHOOK_SECRET is required"))?;
@@ -33,6 +40,41 @@ impl Secrets {
             key,
             bearer: bearer.map(|s| format!("Bearer {s}").into_bytes()),
         })
+    }
+    pub(crate) fn verify_v4(&self, headers: &HeaderMap, preimage: &[u8]) -> bool {
+        if let Some(expected) = &self.bearer {
+            let Some(actual) = unique(headers, "authorization") else {
+                return false;
+            };
+            if !bool::from(Sha256::digest(actual.as_bytes()).ct_eq(&Sha256::digest(expected))) {
+                return false;
+            }
+        }
+        let Some(signatures) = unique(headers, "webhook-signature") else {
+            return false;
+        };
+        if signatures.len() > 8192 {
+            return false;
+        }
+        let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(&self.key) else {
+            return false;
+        };
+        mac.update(preimage);
+        let expected = mac.finalize().into_bytes();
+        let mut matched = 0;
+        for (index, entry) in signatures.split_ascii_whitespace().enumerate() {
+            if index >= 8 {
+                return false;
+            }
+            let Some(encoded) = entry.strip_prefix("v4,") else {
+                return false;
+            };
+            let mut candidate = [0; 33];
+            if let Ok(32) = STANDARD.decode_slice(encoded, &mut candidate) {
+                matched |= candidate[..32].ct_eq(expected.as_slice()).unwrap_u8();
+            }
+        }
+        matched == 1
     }
 }
 fn unique<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

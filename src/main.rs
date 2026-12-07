@@ -13,6 +13,7 @@ mod model;
 mod security;
 mod server;
 mod store;
+mod webhook_v4;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -93,6 +94,18 @@ enum Command {
         event_id: String,
         #[arg(long)]
         output: PathBuf,
+    },
+    /// Export a retained V4 session, exact event history and verified context to a NEW directory.
+    V4Export {
+        session_id: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Receiver-owner local erasure only. Aurora clients have no recording DELETE endpoint.
+    V4Delete {
+        session_id: String,
+        #[arg(long)]
+        approve: bool,
     },
     Backup {
         #[arg(long)]
@@ -221,10 +234,12 @@ async fn run(cli: Cli) -> Result<()> {
             )
         }
         Command::Serve => {
-            let secrets = cfg
-                .consumer_enabled
-                .then(intake::Secrets::load)
-                .transpose()?;
+            let needs_consumer_key = cfg.consumer_enabled
+                || cfg
+                    .webhook_v4
+                    .as_ref()
+                    .is_some_and(|v4| v4.auth_mode == webhook_v4::AuthMode::Consumer);
+            let secrets = needs_consumer_key.then(intake::Secrets::load).transpose()?;
             server::serve(cfg, secrets).await
         }
         Command::Status => {
@@ -282,6 +297,9 @@ async fn run(cli: Cli) -> Result<()> {
             if s.enterprise_needed()? {
                 enterprise_store::EnterpriseStore::open(&s.config)?.expire(model::now())?;
             }
+            if s.v4_needed()? {
+                enterprise_store::v4::V4Store::open(&s.config)?.expire(model::now())?;
+            }
             print_json(&s.status(model::now())?)
         }
         Command::Backup { output } => {
@@ -304,6 +322,44 @@ async fn run(cli: Cli) -> Result<()> {
                 &absolute_output(&output)?,
                 model::now(),
             )
+        }
+        Command::V4Export { session_id, output } => {
+            ensure!(
+                enterprise_auth::valid_uuid(&session_id),
+                "invalid V4 session ID"
+            );
+            let store = Store::open(&cfg, Mode::EnterpriseAdmin)?;
+            ensure!(
+                store.v4_needed()?,
+                "no V4 session available; an offline schema upgrade may be required"
+            );
+            enterprise_store::v4::V4Store::open(&store.config)?.export(
+                &session_id,
+                &absolute_output(&output)?,
+                model::now(),
+            )
+        }
+        Command::V4Delete {
+            session_id,
+            approve,
+        } => {
+            ensure!(
+                approve,
+                "local V4 erasure requires --approve with receiver stopped"
+            );
+            ensure!(
+                enterprise_auth::valid_uuid(&session_id),
+                "invalid V4 session ID"
+            );
+            let store = Store::open(&cfg, Mode::EnterpriseAdmin)?;
+            ensure!(
+                store.v4_needed()?,
+                "no V4 session available; an offline schema upgrade may be required"
+            );
+            enterprise_store::v4::V4Store::open(&store.config)?
+                .delete(&session_id, model::now())?;
+            println!("Local V4 content erased; remote copies and backups were not erased.");
+            Ok(())
         }
         Command::Export { output } => {
             let s = Store::open(&cfg, Mode::ReadOnly)?;

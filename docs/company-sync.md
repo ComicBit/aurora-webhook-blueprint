@@ -1,4 +1,9 @@
-# Company Sync: structured transcripts, identity and onboarding
+# Legacy Company Sync V1–V3: identity, compatibility and drain
+
+New shared Consumer/Business integrations use [Webhook V4](webhook-v4.md).
+This page retains the legacy Company Sync contract for existing queued deliveries
+and historical receipts. V4 source support does not upgrade these bytes or stop
+their existing retention scheduler. Settle drain/migration and preservation before cutover.
 
 Company Sync V3 preserves canonical transcript segments, speaker references and
 exact recording-relative time coordinates. Start with the

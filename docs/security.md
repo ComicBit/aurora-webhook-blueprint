@@ -1,5 +1,13 @@
 # Security and operations
 
+For V4, also read the [shared protocol and retention guide](webhook-v4.md).
+V4 selects one configured authentication mode with no fallback, binds method,
+canonical target and raw-body hash, and checks every supplied/cleared field.
+Business DATA requires the currently activated receiver binding; the authenticated
+CHECK is a distinct no-write proof and qualification is not activation.
+Completed V4 content is permanent by default. Legacy expiry continues until an
+explicit owner decision; a SQLite-only backup does not preserve audio media.
+
 ## Trust model
 
 The endpoint receives confidential, **untrusted** meeting text. A valid HMAC
@@ -29,8 +37,8 @@ an online license-seat lookup. Revocation cannot erase already published content
 A prompt cannot guarantee prevention of prompt injection. Keep the default
 `destinations: []` unless a destination is wanted. For processing, prefer
 read-only proposals and human approval before effects. Enforce action identity
-and idempotency **at the destination**. The payload does not establish owners,
-deadlines or stable action-item ids; absence is unknown, not permission to infer.
+and idempotency **at the destination**. Legacy payloads do not establish stable
+action IDs. V4 IDs are recording-local, not task ownership, deadlines or verified assignments.
 
 ## Configuration, disclosure and authority
 

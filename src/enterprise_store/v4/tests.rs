@@ -1,0 +1,1095 @@
+use super::*;
+use crate::{
+    store::{Mode as StoreMode, Store},
+    webhook_v4::{Owner, wire::Operation},
+};
+use axum::http::{HeaderMap, header::AUTHORIZATION};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use ring::signature::{Ed25519KeyPair, KeyPair};
+
+const SESSION: &str = "00000000-0000-0000-0000-000000000101";
+const ARTIFACT: &str = "00000000-0000-0000-0000-000000000201";
+const OTHER_ARTIFACT: &str = "00000000-0000-0000-0000-000000000202";
+
+fn id(n: u128) -> String {
+    Uuid::from_u128(n).to_string()
+}
+fn all() -> Features {
+    Features {
+        transcript: true,
+        audio: true,
+        title: true,
+        summary: true,
+        action_items: true,
+        sales: true,
+    }
+}
+
+struct Fixture {
+    config: Config,
+    _owner: Store,
+    _temp: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new(retention: Option<i64>) -> Self {
+        Self::configured(retention, |_| {})
+    }
+
+    fn configured(retention: Option<i64>, configure: impl FnOnce(&mut Config)) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[37; 32]).unwrap();
+        let mut config = Config {
+            data_dir: temp.path().canonicalize().unwrap().join("data"),
+            min_free_bytes: 0,
+            consumer_enabled: false,
+            max_storage_bytes: 16 << 20,
+            max_records: 1000,
+            metadata_retention_seconds: 300,
+            webhook_v4: Some(webhook_v4::Settings {
+                auth_mode: AuthMode::Operations,
+                features: all(),
+                retention_seconds: retention,
+                upload_ttl_seconds: 10,
+                max_artifact_bytes: 8 << 20,
+            }),
+            enterprise_local_v1: Some(EnterpriseConfig {
+                org_id: "test-org".into(),
+                receiver_id: "test-receiver".into(),
+                max_artifact_bytes: 8 << 20,
+                max_storage_bytes: 16 << 20,
+                max_records: 1000,
+                max_concurrent_requests: 1,
+                upload_ttl_seconds: 30,
+                retention_seconds: 120,
+                metadata_retention_seconds: 300,
+                public_keys: [("fixture".into(), URL_SAFE_NO_PAD.encode(key.public_key()))].into(),
+            }),
+            ..Config::default()
+        };
+        configure(&mut config);
+        let owner = Store::open(&config, StoreMode::Apply).unwrap();
+        Self {
+            config,
+            _owner: owner,
+            _temp: temp,
+        }
+    }
+    fn store(&self) -> V4Store {
+        V4Store::open(&self.config).unwrap()
+    }
+}
+
+fn raw_request(method: &str, path: &str, raw: Bytes) -> webhook_v4::Request {
+    let operation = Operation::parse(method, path).unwrap();
+    let payload = Payload::parse(&operation, &raw).unwrap();
+    webhook_v4::Request {
+        operation,
+        payload,
+        raw,
+        content_range: None,
+    }
+}
+fn request(method: &str, path: &str, body: Value) -> webhook_v4::Request {
+    raw_request(
+        method,
+        path,
+        Bytes::from(serde_json::to_vec(&body).unwrap()),
+    )
+}
+fn principal(store: &V4Store, request: &webhook_v4::Request, event: &str, at: i64) -> Principal {
+    let runtime = store.runtime().unwrap();
+    let digest = Sha256::digest(&request.raw);
+    Principal {
+        owner: Owner {
+            auth_mode: AuthMode::Operations,
+            receiver_id: runtime.receiver_id.clone(),
+            org_id: Some("test-org".into()),
+            user_id: Some(id(300)),
+        },
+        session_id: SESSION.into(),
+        event_id: event.into(),
+        features: all(),
+        body_sha256: hex::encode(digest),
+        exp: at + 90,
+        replay: Some(webhook_v4::Replay {
+            jti: Uuid::new_v4().to_string(),
+            binding: digest.into(),
+            expires_at: at + 90,
+        }),
+    }
+}
+fn run(
+    store: &mut V4Store,
+    request: webhook_v4::Request,
+    event: &str,
+    at: i64,
+) -> Result<Reply, V4Failure> {
+    let p = principal(store, &request, event, at);
+    store.execute(request, p, at)
+}
+fn initial(event: u128) -> Value {
+    json!({"version":4,"event_id":id(event),"session_id":SESSION,"revision":1,"duration_seconds":10})
+}
+fn create(store: &mut V4Store, at: i64) -> Reply {
+    run(
+        store,
+        request("POST", "/v4/sessions", initial(1)),
+        &id(1),
+        at,
+    )
+    .unwrap()
+}
+fn notes(
+    store: &mut V4Store,
+    event: u128,
+    revision: u32,
+    title: &str,
+    at: i64,
+) -> Result<Reply, V4Failure> {
+    run(
+        store,
+        request(
+            "PATCH",
+            &format!("/v4/sessions/{SESSION}/notes"),
+            json!({"event_id":id(event),"revision":revision,"title":title}),
+        ),
+        &id(event),
+        at,
+    )
+}
+fn snapshot(store: &V4Store) -> Snapshot {
+    serde_json::from_slice(
+        session(&store.inner.db, SESSION)
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .as_ref()
+            .unwrap(),
+    )
+    .unwrap()
+}
+fn init(store: &mut V4Store, bytes: &[u8], at: i64) -> Reply {
+    run(store,request("POST",&format!("/v4/sessions/{SESSION}/audio"),json!({"artifact_id":ARTIFACT,"length":bytes.len(),"sha256":hex::encode(Sha256::digest(bytes)),"media_type":"audio/wav"})),ARTIFACT,at).unwrap()
+}
+fn chunk(index: u64, bytes: &[u8], total: u64) -> webhook_v4::Request {
+    let mut request = raw_request(
+        "PUT",
+        &format!("/v4/sessions/{SESSION}/audio/chunks/{index}"),
+        Bytes::copy_from_slice(bytes),
+    );
+    let start = index * CHUNK_SIZE as u64;
+    request.content_range = Some(format!(
+        "bytes {start}-{}/{total}",
+        start + bytes.len() as u64 - 1
+    ));
+    request
+}
+fn empty(method: &str, suffix: &str) -> webhook_v4::Request {
+    raw_request(
+        method,
+        &format!("/v4/sessions/{SESSION}/audio{suffix}"),
+        Bytes::new(),
+    )
+}
+
+#[test]
+fn exact_raw_retry_survives_later_revisions_and_restart() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let first = create(&mut store, 100);
+    notes(&mut store, 2, 2, "new\nUnicode: è", 101).unwrap();
+    drop(store);
+    let mut store = fixture.store();
+    let retry = create(&mut store, 102);
+    assert!(!retry.created);
+    assert_eq!(first.body, retry.body);
+    assert_eq!(snapshot(&store).revision, 2);
+    let changed = Bytes::from(format!(" {}", initial(1)));
+    assert!(matches!(
+        run(
+            &mut store,
+            raw_request("POST", "/v4/sessions", changed),
+            &id(1),
+            103
+        ),
+        Err(V4Failure::Conflict)
+    ));
+    let body = json!({"event_id":id(1),"revision":3,"title":"x"});
+    assert!(matches!(
+        run(
+            &mut store,
+            request("PATCH", &format!("/v4/sessions/{SESSION}/notes"), body),
+            &id(1),
+            103
+        ),
+        Err(V4Failure::Conflict)
+    ));
+    assert_eq!(snapshot(&store).revision, 2);
+}
+
+#[test]
+fn same_event_method_path_and_owner_are_part_of_identity() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    let body = json!({"event_id":id(2),"revision":2,"id":1,"text":"a","completed":false});
+    let add = format!("/v4/sessions/{SESSION}/notes/action-items");
+    run(&mut store, request("POST", &add, body), &id(2), 101).unwrap();
+    let edit = format!("{add}/1");
+    let req = request(
+        "PATCH",
+        &edit,
+        json!({"event_id":id(2),"revision":3,"text":"a"}),
+    );
+    assert!(matches!(
+        run(&mut store, req, &id(2), 102),
+        Err(V4Failure::Conflict)
+    ));
+    let req = request("POST", "/v4/sessions", initial(1));
+    let mut p = principal(&store, &req, &id(1), 102);
+    p.owner.user_id = Some(id(301));
+    assert!(matches!(
+        store.execute(req, p, 102),
+        Err(V4Failure::Conflict)
+    ));
+    let req = request(
+        "PATCH",
+        &format!("/v4/sessions/{SESSION}/notes"),
+        json!({"event_id":id(3),"revision":3,"title":"other owner"}),
+    );
+    let mut p = principal(&store, &req, &id(3), 102);
+    p.owner.user_id = Some(id(301));
+    assert!(matches!(
+        store.execute(req, p, 102),
+        Err(V4Failure::Conflict)
+    ));
+    assert_eq!(snapshot(&store).revision, 2);
+}
+
+#[test]
+fn sequential_revisions_and_atomic_effective_transcript_validation() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let mut body = initial(1);
+    body["speaker_count"] = json!(1);
+    body["speakers"] = json!({"1":"A"});
+    run(
+        &mut store,
+        request("POST", "/v4/sessions", body),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    assert!(matches!(
+        notes(&mut store, 2, 1, "stale", 101),
+        Err(V4Failure::Conflict)
+    ));
+    assert!(matches!(
+        notes(&mut store, 3, 3, "skip", 101),
+        Err(V4Failure::Conflict)
+    ));
+    let path = format!("/v4/sessions/{SESSION}/transcript");
+    let invalid = json!({"event_id":id(4),"revision":2,"speakers":{"2":"B"},"transcript":[{"start":0,"end":1,"speaker":1,"text":"exact"}]});
+    assert!(matches!(
+        run(&mut store, request("PUT", &path, invalid), &id(4), 101),
+        Err(V4Failure::Invalid)
+    ));
+    let unchanged = snapshot(&store);
+    assert_eq!(unchanged.revision, 1);
+    assert_eq!(unchanged.speakers.unwrap()["1"], "A");
+    let valid = json!({"event_id":id(5),"revision":2,"speaker_count":2,"speakers":{"2":"B"},"transcript":[{"start":0,"end":1,"speaker":1,"text":"exact"}]});
+    run(&mut store, request("PUT", &path, valid), &id(5), 102).unwrap();
+    assert_eq!(snapshot(&store).speaker_count, Some(2));
+}
+
+#[test]
+fn deleted_action_ids_never_recycle_even_after_restart() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let mut body = initial(1);
+    body["notes"] = json!({"action_items":[{"id":9,"text":"old","completed":false}]});
+    run(
+        &mut store,
+        request("POST", "/v4/sessions", body),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    let path = format!("/v4/sessions/{SESSION}/notes/action-items");
+    run(
+        &mut store,
+        request(
+            "DELETE",
+            &format!("{path}/9"),
+            json!({"event_id":id(2),"revision":2}),
+        ),
+        &id(2),
+        101,
+    )
+    .unwrap();
+    drop(store);
+    let mut store = fixture.store();
+    let add = |event, n| {
+        request(
+            "POST",
+            &path,
+            json!({"event_id":id(event),"revision":3,"id":n,"text":"new","completed":true}),
+        )
+    };
+    assert!(matches!(
+        run(&mut store, add(3, 9), &id(3), 102),
+        Err(V4Failure::Conflict)
+    ));
+    run(&mut store, add(4, 10), &id(4), 102).unwrap();
+    assert_eq!(
+        session(&store.inner.db, SESSION)
+            .unwrap()
+            .unwrap()
+            .high_water,
+        10
+    );
+}
+
+#[test]
+fn supplied_and_cleared_fields_require_local_and_signed_features() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    let path = format!("/v4/sessions/{SESSION}/notes");
+    let req = request(
+        "PATCH",
+        &path,
+        json!({"event_id":id(2),"revision":2,"summary":null}),
+    );
+    let mut p = principal(&store, &req, &id(2), 101);
+    p.features.summary = false;
+    assert!(matches!(
+        store.execute(req, p, 101),
+        Err(V4Failure::Forbidden)
+    ));
+    store
+        .runtime
+        .as_mut()
+        .unwrap()
+        .config
+        .webhook_v4
+        .as_mut()
+        .unwrap()
+        .features
+        .title = false;
+    assert!(matches!(
+        notes(&mut store, 3, 2, "denied", 101),
+        Err(V4Failure::Forbidden)
+    ));
+    let count: i64 = store
+        .inner
+        .db
+        .query_row("SELECT count(*) FROM webhook_v4_events", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let mut another = initial(4);
+    another["session_id"] = json!(id(400));
+    another["notes"] = json!({"action_items":[]});
+    let req = request("POST", "/v4/sessions", another);
+    let mut p = principal(&store, &req, &id(4), 101);
+    p.session_id = id(400);
+    p.features.action_items = false;
+    assert!(matches!(
+        store.execute(req, p, 101),
+        Err(V4Failure::Forbidden)
+    ));
+}
+
+#[test]
+fn replay_binding_survives_semantic_failure_and_restart_without_live_eviction() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let req = empty("GET", "");
+    let mut p = principal(&store, &req, ARTIFACT, 100);
+    p.replay.as_mut().unwrap().jti = id(999);
+    let binding = p.replay.as_ref().unwrap().binding;
+    assert!(matches!(
+        store.execute(req, p, 100),
+        Err(V4Failure::NotFound)
+    ));
+    drop(store);
+    let mut store = fixture.store();
+    let req = empty("GET", "");
+    let mut p = principal(&store, &req, ARTIFACT, 101);
+    p.replay.as_mut().unwrap().jti = id(999);
+    p.replay.as_mut().unwrap().binding = [7; 32];
+    assert!(matches!(
+        store.execute(req, p, 101),
+        Err(V4Failure::Conflict)
+    ));
+    let retained: Vec<u8> = store
+        .inner
+        .db
+        .query_row(
+            "SELECT binding FROM webhook_v4_replay WHERE jti=?1",
+            [id(999)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained, binding);
+    store.runtime.as_mut().unwrap().config.max_records = 1;
+    for _ in 1..64 {
+        assert!(matches!(
+            run(&mut store, empty("GET", ""), ARTIFACT, 102),
+            Err(V4Failure::NotFound)
+        ));
+    }
+    assert!(matches!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 102),
+        Err(V4Failure::Full)
+    ));
+    let retained: bool = store
+        .inner
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM webhook_v4_replay WHERE jti=?1)",
+            [id(999)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(retained);
+}
+
+#[test]
+fn audio_before_metadata_resumes_trims_interrupted_suffix_and_compares_retry_bytes() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let bytes = vec![42; CHUNK_SIZE + 3];
+    assert!(init(&mut store, &bytes, 100).created);
+    assert_eq!(
+        session(&store.inner.db, SESSION).unwrap().unwrap().revision,
+        0
+    );
+    run(
+        &mut store,
+        chunk(0, &bytes[..CHUNK_SIZE], bytes.len() as u64),
+        ARTIFACT,
+        101,
+    )
+    .unwrap();
+    let audio = audio(&store.inner.db, SESSION).unwrap().unwrap();
+    let names = MediaNames::new(&audio.storage_id).unwrap();
+    let mut file = open_media(
+        store.inner.media.as_ref().unwrap(),
+        &names.part,
+        OFlags::RDWR,
+    )
+    .unwrap()
+    .unwrap();
+    file.seek(SeekFrom::End(0)).unwrap();
+    file.write_all(b"interrupted suffix").unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    drop(store);
+    let mut store = fixture.store();
+    assert_eq!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 102)
+            .unwrap()
+            .body["received_bytes"],
+        CHUNK_SIZE as u64
+    );
+    run(
+        &mut store,
+        chunk(0, &bytes[..CHUNK_SIZE], bytes.len() as u64),
+        ARTIFACT,
+        102,
+    )
+    .unwrap();
+    let wrong = vec![43; CHUNK_SIZE];
+    assert!(matches!(
+        run(
+            &mut store,
+            chunk(0, &wrong, bytes.len() as u64),
+            ARTIFACT,
+            102
+        ),
+        Err(V4Failure::Conflict)
+    ));
+    run(
+        &mut store,
+        chunk(1, &bytes[CHUNK_SIZE..], bytes.len() as u64),
+        ARTIFACT,
+        103,
+    )
+    .unwrap();
+    let complete = run(&mut store, empty("POST", "/complete"), ARTIFACT, 104).unwrap();
+    assert_eq!(complete.body["state"], "complete");
+    assert_eq!(complete.body["expires_at"], Value::Null);
+    create(&mut store, 105);
+    assert_eq!(snapshot(&store).revision, 1);
+    assert_eq!(
+        run(&mut store, empty("POST", "/complete"), ARTIFACT, 106)
+            .unwrap()
+            .body,
+        complete.body
+    );
+    let mut file = open_media(
+        store.inner.media.as_ref().unwrap(),
+        &names.published,
+        OFlags::RDONLY,
+    )
+    .unwrap()
+    .unwrap();
+    let mut actual = Vec::new();
+    file.read_to_end(&mut actual).unwrap();
+    assert_eq!(actual, bytes);
+}
+
+#[test]
+fn every_audio_operation_rejects_wrong_artifact_before_receipt_or_write() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    init(&mut store, b"abc", 100);
+    for req in [
+        empty("GET", ""),
+        chunk(0, b"abc", 3),
+        empty("POST", "/complete"),
+    ] {
+        assert!(matches!(
+            run(&mut store, req, OTHER_ARTIFACT, 101),
+            Err(V4Failure::Conflict)
+        ));
+    }
+    let body = json!({"artifact_id":OTHER_ARTIFACT,"length":3,"sha256":hex::encode(Sha256::digest(b"abc")),"media_type":"audio/wav"});
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", &format!("/v4/sessions/{SESSION}/audio"), body),
+            OTHER_ARTIFACT,
+            101
+        ),
+        Err(V4Failure::Conflict)
+    ));
+    assert_eq!(
+        audio(&store.inner.db, SESSION).unwrap().unwrap().received,
+        0
+    );
+    let receipt = init(&mut store, b"abc", 101);
+    assert!(!receipt.created);
+    let changed = json!({"artifact_id":ARTIFACT,"length":4,"sha256":hex::encode(Sha256::digest(b"abcd")),"media_type":"audio/wav"});
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", &format!("/v4/sessions/{SESSION}/audio"), changed),
+            ARTIFACT,
+            101
+        ),
+        Err(V4Failure::Conflict)
+    ));
+}
+
+#[test]
+fn audio_range_order_digest_and_whole_hash_are_enforced() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let bytes = vec![42; CHUNK_SIZE + 1];
+    init(&mut store, &bytes, 100);
+    assert!(matches!(
+        run(
+            &mut store,
+            chunk(1, &bytes[CHUNK_SIZE..], bytes.len() as u64),
+            ARTIFACT,
+            101
+        ),
+        Err(V4Failure::Conflict)
+    ));
+    let mut req = chunk(0, &bytes[..CHUNK_SIZE], bytes.len() as u64);
+    req.content_range = Some(format!("bytes 0-{}/{}", CHUNK_SIZE, bytes.len()));
+    assert!(matches!(
+        run(&mut store, req, ARTIFACT, 101),
+        Err(V4Failure::Invalid)
+    ));
+    let req = chunk(0, &bytes[..CHUNK_SIZE], bytes.len() as u64);
+    let mut p = principal(&store, &req, ARTIFACT, 101);
+    p.body_sha256 = "0".repeat(64);
+    assert!(matches!(
+        store.execute(req, p, 101),
+        Err(V4Failure::HashMismatch)
+    ));
+    assert!(matches!(
+        run(&mut store, empty("POST", "/complete"), ARTIFACT, 101),
+        Err(V4Failure::Conflict)
+    ));
+    let wrong = vec![43; CHUNK_SIZE];
+    run(
+        &mut store,
+        chunk(0, &wrong, bytes.len() as u64),
+        ARTIFACT,
+        101,
+    )
+    .unwrap();
+    run(
+        &mut store,
+        chunk(1, &bytes[CHUNK_SIZE..], bytes.len() as u64),
+        ARTIFACT,
+        102,
+    )
+    .unwrap();
+    assert!(matches!(
+        run(&mut store, empty("POST", "/complete"), ARTIFACT, 103),
+        Err(V4Failure::HashMismatch)
+    ));
+    assert_eq!(
+        audio(&store.inner.db, SESSION).unwrap().unwrap().state,
+        "uploading"
+    );
+}
+
+#[test]
+fn partial_expiry_is_terminal_across_restart_and_metadata_horizon_without_blocking_metadata() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    init(&mut store, b"abc", 100);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    store.expire(110).unwrap();
+    assert!(matches!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 111),
+        Err(V4Failure::Gone)
+    ));
+    drop(store);
+    let mut store = fixture.store();
+    store.expire(10000).unwrap();
+    let body = json!({"artifact_id":ARTIFACT,"length":3,"sha256":hex::encode(Sha256::digest(b"abc")),"media_type":"audio/wav"});
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", &format!("/v4/sessions/{SESSION}/audio"), body),
+            ARTIFACT,
+            10000
+        ),
+        Err(V4Failure::Gone)
+    ));
+    assert_eq!(
+        session(&store.inner.db, SESSION).unwrap().unwrap().revision,
+        0
+    );
+    create(&mut store, 10001);
+    store.expire(20000).unwrap();
+    assert_eq!(snapshot(&store).revision, 1);
+    assert!(matches!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 20001),
+        Err(V4Failure::Gone)
+    ));
+    let expired = audio(&store.inner.db, SESSION).unwrap().unwrap();
+    assert_eq!(expired.descriptor.artifact_id, ARTIFACT);
+    assert_eq!(expired.state, "expired");
+    let reserved: i64 = store
+        .inner
+        .db
+        .query_row(
+            "SELECT reserved_bytes FROM webhook_v4_audio WHERE session_id=?1",
+            [SESSION],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reserved, 0);
+}
+
+#[test]
+fn permanent_retention_and_frozen_finite_deadlines_and_local_erasure() {
+    let fixture = Fixture::new(Some(10));
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    notes(&mut store, 2, 2, "edit", 105).unwrap();
+    assert_eq!(
+        session(&store.inner.db, SESSION)
+            .unwrap()
+            .unwrap()
+            .expires_at,
+        Some(110)
+    );
+    init(&mut store, b"abc", 101);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 102).unwrap();
+    let complete = run(&mut store, empty("POST", "/complete"), ARTIFACT, 103).unwrap();
+    assert_eq!(complete.body["expires_at"], 113);
+    run(&mut store, empty("POST", "/complete"), ARTIFACT, 109).unwrap();
+    store.expire(110).unwrap();
+    assert_eq!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 111)
+            .unwrap()
+            .body["state"],
+        "complete"
+    );
+    store.expire(113).unwrap();
+    assert!(matches!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 114),
+        Err(V4Failure::Gone)
+    ));
+    assert!(matches!(
+        create_result(&mut store, 114),
+        Err(V4Failure::Gone)
+    ));
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    init(&mut store, b"abc", 100);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    run(&mut store, empty("POST", "/complete"), ARTIFACT, 102).unwrap();
+    store.expire(1000000).unwrap();
+    assert_eq!(snapshot(&store).revision, 1);
+    assert_eq!(
+        audio(&store.inner.db, SESSION).unwrap().unwrap().state,
+        "complete"
+    );
+    store.delete(SESSION, 1000001).unwrap();
+    assert!(matches!(
+        create_result(&mut store, 1000002),
+        Err(V4Failure::Gone)
+    ));
+    let raw_count: i64 = store
+        .inner
+        .db
+        .query_row(
+            "SELECT count(*) FROM webhook_v4_events WHERE raw IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(raw_count, 0);
+    assert_eq!(
+        session(&store.inner.db, SESSION).unwrap().unwrap().revision,
+        1
+    );
+}
+fn create_result(store: &mut V4Store, at: i64) -> Result<Reply, V4Failure> {
+    run(
+        store,
+        request("POST", "/v4/sessions", initial(1)),
+        &id(1),
+        at,
+    )
+}
+
+#[test]
+fn global_quotas_include_legacy_usage_raw_snapshot_and_audio_reservation() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    store.runtime.as_mut().unwrap().config.max_records = 1;
+    assert!(matches!(
+        create_result(&mut store, 100),
+        Err(V4Failure::Full)
+    ));
+    store.runtime.as_mut().unwrap().config.max_records = 1000;
+    let legacy = vec![b'x'; 8 << 20];
+    store.inner.db.execute("INSERT INTO events(receipt_id,event_id,received_at,expires_at,metadata_expires_at,test,disposition,digest,raw) VALUES('legacy-receipt','legacy-event',100,200,500,0,'held',?1,?2)",params!["0".repeat(64),legacy]).unwrap();
+    let descriptor = json!({"artifact_id":ARTIFACT,"length":8<<20,"sha256":"0".repeat(64),"media_type":"audio/wav"});
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", &format!("/v4/sessions/{SESSION}/audio"), descriptor),
+            ARTIFACT,
+            100
+        ),
+        Err(V4Failure::Full)
+    ));
+    assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+    create(&mut store, 100);
+    let used = total_usage(&store.inner.db).unwrap();
+    let state = session(&store.inner.db, SESSION).unwrap().unwrap();
+    let raw: Vec<u8> = store
+        .inner
+        .db
+        .query_row(
+            "SELECT raw FROM webhook_v4_events WHERE event_id=?1",
+            [id(1)],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let legacy_bytes: u64 = store
+        .inner
+        .db
+        .query_row(
+            "SELECT logical_bytes FROM usage_counters WHERE singleton=1",
+            [],
+            |r| nonnegative_int(r, 0),
+        )
+        .unwrap();
+    assert_eq!(
+        used.bytes,
+        legacy_bytes
+            + 2 * RECORD_CHARGE
+            + raw.len() as u64
+            + state.snapshot.unwrap().len() as u64
+            + REPLAY_CHARGE
+    );
+    store.runtime.as_mut().unwrap().config.min_free_bytes = u64::MAX;
+    assert!(matches!(
+        notes(&mut store, 2, 2, "no disk headroom", 101),
+        Err(V4Failure::Full)
+    ));
+}
+
+#[test]
+fn export_preserves_raw_history_separately_from_snapshot_and_verified_audio() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let raw = Bytes::from(format!("  {}\n", initial(1)));
+    run(
+        &mut store,
+        raw_request("POST", "/v4/sessions", raw.clone()),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    notes(&mut store, 2, 2, "exact\nè", 101).unwrap();
+    init(&mut store, b"abc", 100);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    run(&mut store, empty("POST", "/complete"), ARTIFACT, 102).unwrap();
+    let output = fixture.config.data_dir.parent().unwrap().join("export");
+    store.export(SESSION, &output, 103).unwrap();
+    assert_eq!(
+        std::fs::read(output.join("event-1.json")).unwrap(),
+        raw.as_ref()
+    );
+    let current: Value =
+        serde_json::from_slice(&std::fs::read(output.join("snapshot.json")).unwrap()).unwrap();
+    assert_eq!(current["revision"], 2);
+    assert_eq!(current["notes"]["title"], "exact\nè");
+    assert_eq!(std::fs::read(output.join("audio.bin")).unwrap(), b"abc");
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(output.join("receipt.json")).unwrap()).unwrap();
+    assert_eq!(receipt["verified_owner"]["user_id"], id(300));
+    assert_eq!(receipt["snapshot_is_original_event"], false);
+    let history = std::fs::read_to_string(output.join("events.jsonl")).unwrap();
+    let first: Value = serde_json::from_str(history.lines().next().unwrap()).unwrap();
+    assert_eq!(first["body_sha256"], hex::encode(Sha256::digest(&raw)));
+    assert_eq!(first["canonical_path"], "/v4/sessions");
+    assert!(store.export(SESSION, &output, 103).is_err());
+    assert!(
+        store
+            .export(SESSION, &fixture.config.data_dir.join("unsafe"), 103)
+            .is_err()
+    );
+}
+
+#[test]
+fn disabled_v4_is_maintenance_only_and_identity_cannot_switch_after_disable() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    drop(store);
+    let mut disabled = fixture.config.clone();
+    disabled.webhook_v4 = None;
+    let mut store = V4Store::open(&disabled).unwrap();
+    assert!(store.runtime().is_none());
+    let req = request("POST", "/v4/sessions", initial(1));
+    let p = Principal {
+        owner: Owner {
+            auth_mode: AuthMode::Operations,
+            receiver_id: "test-receiver".into(),
+            org_id: Some("test-org".into()),
+            user_id: Some(id(300)),
+        },
+        session_id: SESSION.into(),
+        event_id: id(1),
+        features: all(),
+        body_sha256: hex::encode(Sha256::digest(&req.raw)),
+        exp: 200,
+        replay: None,
+    };
+    assert!(matches!(
+        store.execute(req, p, 100),
+        Err(V4Failure::NotFound)
+    ));
+    disabled.enterprise_local_v1.as_mut().unwrap().org_id = "other-org".into();
+    assert!(validate_bound(&store.inner.db, &disabled).is_err());
+    let mut consumer = fixture.config.clone();
+    consumer.enterprise_local_v1 = None;
+    consumer.consumer_enabled = true;
+    let settings = consumer.webhook_v4.as_mut().unwrap();
+    settings.auth_mode = AuthMode::Consumer;
+    settings.features.audio = false;
+    settings.features.sales = false;
+    assert!(bind_for_apply(&store.inner.db, &consumer).is_err());
+    let mut rotated = fixture.config.clone();
+    rotated.webhook_v4.as_mut().unwrap().retention_seconds = Some(600);
+    bind_for_apply(&store.inner.db, &rotated).unwrap();
+    assert!(validate_bound(&store.inner.db, &rotated).is_ok());
+}
+
+#[test]
+fn effective_sales_failure_never_commits_a_revision_or_implicit_clear() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let mut body = initial(1);
+    body["extensions"] = json!({"business.sales":{"completed":true,"amount":"9223372036854775807","currency":"EUR"}});
+    run(
+        &mut store,
+        request("POST", "/v4/sessions", body),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    let path = format!("/v4/sessions/{SESSION}/extensions/business.sales");
+    let invalid = json!({"event_id":id(2),"revision":2,"completed":false});
+    assert!(matches!(
+        run(&mut store, request("PATCH", &path, invalid), &id(2), 101),
+        Err(V4Failure::Invalid)
+    ));
+    let retained = snapshot(&store);
+    assert_eq!(retained.revision, 1);
+    assert_eq!(
+        retained
+            .extensions
+            .unwrap()
+            .sales
+            .unwrap()
+            .amount
+            .as_deref(),
+        Some("9223372036854775807")
+    );
+    let valid =
+        json!({"event_id":id(3),"revision":2,"completed":false,"amount":null,"currency":null});
+    run(&mut store, request("PATCH", &path, valid), &id(3), 102).unwrap();
+    let sale = snapshot(&store).extensions.unwrap().sales.unwrap();
+    assert!(!sale.completed);
+    assert!(sale.amount.is_none() && sale.currency.is_none());
+}
+
+#[test]
+fn metadata_body_and_path_identity_cannot_replace_verified_principal_identity() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let req = request("POST", "/v4/sessions", initial(1));
+    let mut p = principal(&store, &req, &id(2), 100);
+    p.session_id = id(999);
+    assert!(matches!(
+        store.execute(req, p, 100),
+        Err(V4Failure::Unauthorized)
+    ));
+    create(&mut store, 100);
+    let req = request(
+        "PATCH",
+        &format!("/v4/sessions/{}/notes", id(999)),
+        json!({"event_id":id(2),"revision":2,"title":"wrong path"}),
+    );
+    let p = principal(&store, &req, &id(2), 101);
+    assert!(matches!(
+        store.execute(req, p, 101),
+        Err(V4Failure::Unauthorized)
+    ));
+    assert_eq!(snapshot(&store).revision, 1);
+}
+
+#[test]
+fn completion_recovers_publication_before_receipt_commit_without_replacing_audio() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    init(&mut store, b"abc", 100);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    let current = audio(&store.inner.db, SESSION).unwrap().unwrap();
+    let names = MediaNames::new(&current.storage_id).unwrap();
+    assert!(
+        verify_and_publish(
+            store.inner.media.as_ref().unwrap(),
+            &names,
+            3,
+            &current.descriptor.sha256
+        )
+        .unwrap()
+    );
+    drop(store);
+    let mut store = fixture.store();
+    assert_eq!(
+        run(&mut store, empty("GET", ""), ARTIFACT, 102)
+            .unwrap()
+            .body["state"],
+        "uploading"
+    );
+    let complete = run(&mut store, empty("POST", "/complete"), ARTIFACT, 103).unwrap();
+    assert_eq!(complete.body["state"], "complete");
+    assert!(
+        check_private_file(store.inner.media.as_ref().unwrap(), &names.part)
+            .unwrap()
+            .is_none()
+    );
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 104).unwrap();
+    assert_eq!(
+        run(&mut store, empty("POST", "/complete"), ARTIFACT, 104)
+            .unwrap()
+            .body,
+        complete.body
+    );
+}
+
+#[test]
+fn legacy_intakes_cannot_admit_over_v4_global_record_reservations() {
+    let mut fixture = Fixture::configured(None, |config| {
+        config.max_records = 2;
+        config.consumer_enabled = true;
+    });
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    let consumer_raw = b"legacy exact bytes".to_vec();
+    let consumer = crate::model::VerifiedEvent {
+        event_id: id(600),
+        meeting_id: id(700),
+        test: false,
+        digest: hex::encode(Sha256::digest(&consumer_raw)),
+        body: consumer_raw,
+    };
+    assert_eq!(
+        fixture._owner.accept(consumer, 101).unwrap(),
+        crate::model::Acceptance::Full
+    );
+    let raw=Bytes::from(serde_json::to_vec(&json!({"version":1,"event_id":id(601),"session_id":id(701),"revision":1,"outcome":"won","audio":null})).unwrap());
+    let key = Ed25519KeyPair::from_seed_unchecked(&[37; 32]).unwrap();
+    let protected = URL_SAFE_NO_PAD
+        .encode(br#"{"alg":"EdDSA","typ":"aurora-upload-local+jwt","kid":"fixture"}"#);
+    let claims=URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
+        "v":1,"iss":"https://issuer.example.test/aurora","aud":"aurora-company-sync-local",
+        "org_id":"test-org","receiver_id":"test-receiver","user_id":id(300),"session_id":id(701),"event_id":id(601),
+        "manifest_sha256":hex::encode(Sha256::digest(&raw)),"scopes":["manifest","outcome"],"jti":id(901),"iat":101,"nbf":101,"exp":191,
+    })).unwrap());
+    let signed = format!("{protected}.{claims}");
+    let signature = URL_SAFE_NO_PAD.encode(key.sign(signed.as_bytes()));
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        AUTHORIZATION,
+        format!("Bearer {signed}.{signature}").parse().unwrap(),
+    );
+    let verifier = crate::enterprise_auth::Verifier::new(
+        crate::enterprise_auth::TrustProfile::Local,
+        fixture.config.enterprise_local_v1.as_ref().unwrap(),
+    )
+    .unwrap();
+    let proof = verifier.verify(&headers, 101).unwrap();
+    let mut enterprise = EnterpriseStore::open(&fixture.config).unwrap();
+    assert!(matches!(
+        enterprise.execute(
+            Request::Admit {
+                manifest: Manifest::parse(&raw).unwrap(),
+                raw
+            },
+            proof,
+            101
+        ),
+        Err(Failure::Full)
+    ));
+    let legacy_records: i64 = store
+        .inner
+        .db
+        .query_row(
+            "SELECT records FROM usage_counters WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let enterprise_records: i64 = store
+        .inner
+        .db
+        .query_row(
+            "SELECT records FROM enterprise_usage WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((legacy_records, enterprise_records), (0, 0));
+    assert_eq!(shared_usage(&store.inner.db).unwrap().unwrap().1, 2);
+}

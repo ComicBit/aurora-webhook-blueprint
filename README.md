@@ -34,7 +34,7 @@ to export. Start with a private inbox. Add agent processing only when you know
 what you want it to do and where the data may go. **The consumer webhook sends
 no audio.**
 
-**Onboarding a company?** Start with [structured transcripts and Company Sync](#company-onboarding-structured-transcripts-v3), not the Consumer webhook setup.
+**Integrating recordings?** Start with [unified Webhook V4](#unified-webhook-v4): timestamped transcript rows, optional speaker labels, delayed notes and ordered edits. Consumer and Business share the payload; authentication and approved features differ. Legacy contracts remain below for drain.
 
 
 > **Looking for the app?** Aurora's iPhone beta is available by personal
@@ -55,7 +55,66 @@ no audio.**
 
 The default is **inbox-only**. You do not need a model account to get started.
 
+## Unified Webhook V4
+
+Open the **[formatted recording payload](examples/webhook-v4/session.json)** and
+**[complete V4 integration guide](docs/webhook-v4.md)** before onboarding.
+V4 receiver intake is explicitly opt-in. Source support is not native installation,
+Operations activation or a live V4 capture; old pending requests keep their old routes/bytes.
+
+<details>
+<summary>Show a V4 transcript with speakers, timing, overlap and unknown attribution</summary>
+
+```json
+{
+  "version": 4,
+  "event_id": "40000000-0000-4000-8000-000000000001",
+  "session_id": "30000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "duration_seconds": 6,
+  "speaker_count": 2,
+  "speakers": {
+    "1": "Alex",
+    "2": "Speaker 2"
+  },
+  "transcript": [
+    {"start": 0, "end": 1, "speaker": 1, "text": "Morning.\nCan we begin?"},
+    {"start": 0.75, "end": 2, "speaker": 2, "text": "Yes — let's go."},
+    {"start": 2, "end": 2.001, "speaker": null, "text": "  "}
+  ]
+}
+```
+
+</details>
+
+This example is synthetic, not a reconstruction of private meeting content.
+Offsets are recording-relative **seconds at millisecond precision**. Text and
+overlaps are preserved; unknown speakers are `null`, not guessed names.
+`recorded_at` is omitted here because unavailable capture-start time must not be invented.
+
+The initial recording need not wait for a model. A later
+[notes update](examples/webhook-v4/notes-update.json) supplies title/summary;
+[action creation](examples/webhook-v4/action-add.json),
+[completion](examples/webhook-v4/action-toggle.json) and
+[removal](examples/webhook-v4/action-remove.json) use stable recording-local IDs.
+Whole-transcript replacement and supplied speaker assignments are atomic.
+Metadata revisions never restart or block independent resumable Business audio.
+
+**Who owns the database row?** Business identity comes from the verified Operations
+proof's organization and employee UUID—not the speaker registry, manifest, invitation
+requester or workstation owner. Consumer credentials prove credential possession,
+not an employee identity. The receiver checks the exact operation, target, raw bytes
+and each approved field without authentication fallback.
+
+Completed V4 content is **permanent by default**; only explicit receiver-owner
+retention or local erasure changes that. Phone deletion never deletes the receiver copy.
+Legacy retention does not change retroactively: preservation before cutover needs
+a separately approved capture including media and an explicit hold/archive decision.
+
 ## Company onboarding: structured transcripts (V3)
+
+**Legacy compatibility/drain only.** New unified V4 integrations use the guide above.
+Do not re-encode retained or pending V1/V2/V3 requests as V4.
 
 **Need speaker-labelled, timestamped conversation rows?** Manifest V3 retains the
 canonical segment UUID, exact text, recording-relative sample start/end and an
@@ -192,8 +251,8 @@ replayable recording**. It has a summary, but no title, action items or sale amo
 
 ### Title, summary and speakers
 
-- **Title:** the current Business sender does not include one. Do not copy the
-  Consumer webhook's title field into this contract.
+- **Title:** the legacy V1–V3 Business sender does not include one. V4 can send
+  optional `notes.title`; do not copy the Consumer V1 title field into a legacy Business body.
 - **Summary:** sent as `text.summary` when finalized and available. Action items
   can also be sent as `text.action_items`: objects with `text` and `completed`.
   Neither is fabricated when absent; this capture has a summary and no action items.
@@ -331,10 +390,11 @@ Aurora's on-device notes and this receiver's downstream processing are separate
 privacy decisions. **Running an agent on your computer does not make its
 inference local.** Approve the provider, content and retention before enabling it.
 
-The receiver binds only to loopback. Its SQLite inbox has configurable logical
+The receiver binds only to loopback. Its legacy inbox has configurable logical
 storage limits and seven-day payload/result retention by default; finite
-deduplication metadata remains for another 30 days. Folder copies, CLI profiles,
-provider histories and backups have separate retention and deletion policies.
+deduplication metadata remains for another 30 days. V4 completed content instead
+defaults to permanent retention, with explicit receiver-owner finite retention available.
+Folder copies, CLI profiles, provider histories and backups have separate policies.
 
 Your host must stay awake and connected. Hermes task wake-up starts work on a
 running host; it does not wake a sleeping computer. Private ingress is not an
@@ -348,6 +408,7 @@ offline transport, and prompt instructions are not a security boundary. Read
 | Run the inbox or export to a folder | [Getting started](docs/getting-started.md) |
 | Set up private HTTPS with my VPN or Tailscale | [Private networking](docs/networking.md) |
 | Choose an agent operation and review its authority | [Agent guide](docs/agents.md) |
+| Integrate shared V4 recordings, independent edits/audio and per-field authorization | [Webhook V4](docs/webhook-v4.md) |
 | Understand the event fields and their limits | [Payload contract](docs/payload.md) |
 | Onboard a company and understand structured transcripts, authenticated users and storage | [Company Sync](docs/company-sync.md) |
 | Plan storage, consent, deletion and recovery | [Security and operations](docs/security.md) |

@@ -36,7 +36,7 @@ impl Clock {
         Self { fixed: Some(at) }
     }
 
-    fn now(self) -> i64 {
+    pub(crate) fn now(self) -> i64 {
         #[cfg(test)]
         if let Some(at) = self.fixed {
             return at;

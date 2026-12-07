@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased — Operations trust source conformance
+- Added explicit opt-in unified Webhook V4 for Consumer and Business with shared
+  recording-relative millisecond-precision seconds, optional speaker labels,
+  independent notes/action/sales edits and sequential durable metadata receipts.
+  Original text/overlap and unknown attribution are preserved without internal IDs.
+- Added method/route/raw-hash-bound Consumer signatures and Operations V4 proofs,
+  strict per-field disclosure permissions, current receiver binding checks and
+  authenticated no-write qualification. No authentication or protocol fallback.
+- Added session-scoped resumable audio independent of metadata revisions,
+  permanent completed-content retention by default and receiver-owner local
+  export/erasure. Schema4 requires an offline upgrade; legacy routes, receipts,
+  pending bytes and finite legacy retention remain available for coordinated drain.
+  Source publication neither deploys nor activates a V4 receiver or native sender.
+
 
 - Added explicitly negotiated manifest V3 with canonical transcript segment UUIDs,
   exact 16kHz recording-relative sample coordinates and available stable opaque

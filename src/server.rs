@@ -233,16 +233,21 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
             } else {
                 None
             };
-            Ok((store, enterprise))
+            let v4 = if store.v4_needed()? {
+                Some(crate::enterprise_store::v4::V4Store::open(&store.config)?)
+            } else {
+                None
+            };
+            Ok((store, enterprise, v4))
         };
-        let (mut store, enterprise) = match open() {
+        let (mut store, enterprise, v4) = match open() {
             Ok(opened) => opened,
             Err(e) => {
                 let _ = ready_tx.send(Err(e));
                 return Ok(());
             }
         };
-        if ready_tx.send(Ok(enterprise)).is_err() {
+        if ready_tx.send(Ok((enterprise, v4))).is_err() {
             return Ok(());
         }
         while let Some(command) = rx.blocking_recv() {
@@ -263,7 +268,8 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
         }
         Ok(())
     });
-    let enterprise_store = ready_rx.await.context("database startup interrupted")??;
+    let (enterprise_store, v4_store) = ready_rx.await.context("database startup interrupted")??;
+    let secrets = secrets.map(Arc::new);
     let db = Database { tx };
     let cancellation = CancellationToken::new();
     let _cancel_on_exit = cancellation.clone().drop_guard();
@@ -274,13 +280,13 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
         "/healthz",
         get(|| async { response(StatusCode::OK, "ready") }),
     );
-    let app = match secrets {
+    let app = match secrets.clone().filter(|_| config.consumer_enabled) {
         Some(secrets) => app.merge(
             Router::new()
                 .route("/webhooks/aurora", post(receive))
                 .with_state(App {
                     db: db.clone(),
-                    secrets: Arc::new(secrets),
+                    secrets,
                     permits: Arc::new(Semaphore::new(config.max_concurrent_requests)),
                 }),
         ),
@@ -290,6 +296,13 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     let (app, enterprise) = if let Some(store) = enterprise_store {
         let (routes, background) =
             enterprise_http::start(store, enterprise_intake, Default::default());
+        (app.merge(routes), Some(background))
+    } else {
+        (app, None)
+    };
+    let (app, v4) = if let Some(store) = v4_store {
+        let (routes, background) =
+            crate::webhook_v4::http::start(store, secrets, Default::default())?;
         (app.merge(routes), Some(background))
     } else {
         (app, None)
@@ -346,9 +359,14 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
         Some(background) => background.shutdown().await,
         None => Ok(()),
     };
+    let v4_result = match v4 {
+        Some(background) => background.shutdown().await,
+        None => Ok(()),
+    };
     drop(db);
     dbtask.await.context("database owner shutdown failed")??;
     worker_result?;
     enterprise_result?;
+    v4_result?;
     outcome
 }

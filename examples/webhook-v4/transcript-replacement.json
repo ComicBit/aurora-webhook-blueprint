@@ -1,0 +1,12 @@
+{
+  "event_id": "40000000-0000-4000-8000-000000000009",
+  "revision": 9,
+  "transcript": [
+    {"start": 0, "end": 1, "speaker": 1, "text": "Morning.\nLet's begin."},
+    {"start": 0.75, "end": 2, "speaker": 2, "text": "Yes — let's go."},
+    {"start": 2, "end": 2.001, "speaker": null, "text": "  "}
+  ],
+  "speakers": {"1": "Alex", "2": "Sam"},
+  "speaker_count": 2,
+  "languages": ["en"]
+}

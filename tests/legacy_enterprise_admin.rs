@@ -26,9 +26,22 @@ impl Inbox {
         let inbox = Self { _temp: temp, root };
         inbox.configure(false);
         succeeded(inbox.run(&["apply", "--approve"]));
-        inbox
-            .connect()
-            .execute_batch("DROP TABLE enterprise_identity; PRAGMA user_version=2;")
+        let db = inbox.connect();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        let tables: Vec<String> = db
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'webhook_v4_*'",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for table in tables {
+            db.execute_batch(&format!("DROP TABLE \"{table}\";"))
+                .unwrap();
+        }
+        db.execute_batch("DROP TABLE enterprise_identity; PRAGMA user_version=2;")
             .unwrap();
         inbox
     }
