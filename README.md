@@ -108,12 +108,13 @@ source does not install an app or enable a live connection.
 
 The meeting JSON does **not** contain the authenticated uploader.
 
-For company delivery, Operations authenticates the employee and signs a
-short-lived proof for the exact receiver, session, operation and request bytes.
-The receiver verifies that proof, then stores its organization and employee UUIDs
-**separately from the meeting body**. Ten employees remain ten distinct uploader
-IDs. A transcript speaker, invitation requester or computer owner is not a
-substitute for the verified employee.
+For company delivery, Operations verifies the signed-in employee's work email and
+active company membership, then signs their stable account UUID, company ID and
+verified work email into a short-lived proof for this exact upload. The receiver
+stores those details **separately from the meeting body**. Each event keeps the
+email attested at its first admission; an email change does not create a new user
+or rewrite history. A transcript speaker, invitation requester or computer owner
+is not a substitute for the verified employee.
 
 Personal signing credentials prove possession of that credential, not an employee
 account. See the [database attribution example](docs/webhook-v4.md#read-only-database-attribution-example)

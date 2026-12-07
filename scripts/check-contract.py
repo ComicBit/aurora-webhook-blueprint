@@ -334,9 +334,17 @@ def main():
     validate("MetadataReceipt", {"version": 4, "event_id": EVENT, "session_id": SESSION,
                                  "revision": 2147483647, "body_sha256": HASH, "state": "complete"})
     check_receipt = {"version": 4, "state": "ready", "auth_mode": "operations",
-                     "binding_sha256": HASH, "chunk_size": 1048576}
+                     "binding_sha256": HASH, "chunk_size": 1048576, "attribution_version": 1}
     validate("CheckReceipt", check_receipt)
     validate("CheckReceipt", {**check_receipt, "user_id": EVENT}, False)
+    validate("CheckReceipt", {**check_receipt, "user_email": "employee@example.test"}, False)
+    missing_attribution = dict(check_receipt)
+    del missing_attribution["attribution_version"]
+    validate("CheckReceipt", missing_attribution, False)
+    validate("CheckReceipt", {**check_receipt, "attribution_version": 2}, False)
+    consumer_ready = {**missing_attribution, "auth_mode": "consumer"}
+    validate("CheckReceipt", consumer_ready)
+    validate("CheckReceipt", {**consumer_ready, "attribution_version": 1}, False)
     validate("Error", {"error": "invalid"})
     validate("Error", {"error": "success"}, False)
     validate("Error400", {"error": "unauthorized"}, False)
@@ -367,13 +375,27 @@ def main():
     validate("OperationsCheckClaims", check_claims)
     validate("OperationsCheckClaims", {**check_claims, "aud": "aurora-company-sync-production"}, False)
     validate("OperationsCheckClaims", {**check_claims, "receiver_id": ""}, False)
-    for field, value in (("user_id", EVENT), ("features", features), ("binding_sha256", HASH),
+    for field, value in (("user_id", EVENT), ("user_email", "employee@example.test"), ("features", features), ("binding_sha256", HASH),
                          ("session_id", SESSION), ("event_id", EVENT), ("scopes", ["manifest"])):
         validate("OperationsCheckClaims", {**check_claims, field: value}, False)
     data_claims = {**check_claims, "path": "/v4/sessions", "body_sha256": HASH, "scopes": ["manifest"],
-                   "user_id": EVENT, "session_id": SESSION, "event_id": EVENT,
+                   "user_id": EVENT, "user_email": "employee@example.test", "session_id": SESSION, "event_id": EVENT,
                    "features": features, "binding_sha256": HASH}
     validate("OperationsDataClaims", data_claims)
+    missing_email = dict(data_claims)
+    del missing_email["user_email"]
+    validate("OperationsDataClaims", missing_email, False)
+    for value in (None, 1, False, [], {}, "", "Employee@example.test", "employee@EXAMPLE.test",
+                  " employee@example.test", "employee@example.test ", "employee@example.test\n",
+                  "employee\0@example.test", "élève@example.test", "employee@example",
+                  "employee@-example.test", "employee@example..test", "employee@@example.test",
+                  "a" * 242 + "@example.test"):
+        validate("VerifiedUserEmail", value, False)
+        validate("OperationsDataClaims", {**data_claims, "user_email": value}, False)
+    for value in ("employee@example.test", "employee+alias@example.test", "a" * 241 + "@example.test",
+                  "a.!#$%&'*+/=?^_`{|}~-@example.test"):
+        validate("VerifiedUserEmail", value)
+    validate("SessionCreate", {**shell, "user_email": "employee@example.test"}, False)
     validate("OperationsDataClaims", {**data_claims, "features": partial_features}, False)
     validate("OperationsDataClaims", {**data_claims, "unknown": True}, False)
     validate("OperationsDataClaims", {**data_claims, "scopes": ["check"]}, False)

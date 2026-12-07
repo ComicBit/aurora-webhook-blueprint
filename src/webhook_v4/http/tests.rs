@@ -96,6 +96,7 @@ impl Fixture {
                 "user_id".into(),
                 json!("42345678-1234-4234-8234-123456789abc"),
             );
+            object.insert("user_email".into(), json!("employee@example.test"));
             object.insert("session_id".into(), json!(SESSION));
             object.insert("event_id".into(), json!(EVENT));
             object.insert(
@@ -336,9 +337,19 @@ async fn operations_strict_binding_permissions_and_check_separation() {
         let (status, ready) = f.send(f.operations("POST", "/v4/check", b"", &check)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(ready["binding_sha256"], f.runtime.binding_sha256);
+        assert_eq!(ready["attribution_version"], 1);
+        assert!(ready.get("user_email").is_none());
     }
     let mut invalid_check = check.clone();
     invalid_check["user_id"] = json!(SESSION);
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/check", b"", &invalid_check))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut invalid_check = check.clone();
+    invalid_check["user_email"] = json!("employee@example.test");
     assert_eq!(
         f.send(f.operations("POST", "/v4/check", b"", &invalid_check))
             .await
@@ -769,4 +780,169 @@ async fn consumer_check_with_approved_destinations_has_no_durable_or_export_side
             .exists()
     );
     fixture.background.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn operations_requires_canonical_verified_email_without_client_body_identity() {
+    let f = Fixture::new(AuthMode::Operations);
+    let body = initial();
+    let original = f.claims("POST", "/v4/sessions", &body);
+    let before = table_rows(&f.runtime.config);
+    let invalid_emails = [
+        Value::Null,
+        json!(1),
+        json!(false),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!("Employee@example.test"),
+        json!("employee@EXAMPLE.test"),
+        json!(" employee@example.test"),
+        json!("employee@example.test "),
+        json!("employee@example.test\n"),
+        json!("employee\0@example.test"),
+        json!("élève@example.test"),
+        json!("employee@example"),
+        json!("employee@-example.test"),
+        json!("employee@example..test"),
+        json!("employee@@example.test"),
+        json!(format!("{}@example.test", "a".repeat(242))),
+    ];
+    for email in invalid_emails {
+        let mut claims = original.clone();
+        claims["user_email"] = email;
+        assert_eq!(
+            f.send(f.operations("POST", "/v4/sessions", &body, &claims))
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let mut missing = original.clone();
+    missing.as_object_mut().unwrap().remove("user_email");
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/sessions", &body, &missing))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let duplicate = serde_json::to_string(&original).unwrap().replacen(
+        "\"user_email\":\"employee@example.test\"",
+        "\"user_email\":\"employee@example.test\",\"user_email\":\"other@example.test\"",
+        1,
+    );
+    assert_eq!(
+        f.send(f.operations_raw("POST", "/v4/sessions", &body, duplicate.as_bytes()))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut injected: Value = serde_json::from_slice(&body).unwrap();
+    injected["user_email"] = json!("caller@example.test");
+    let injected = serde_json::to_vec(&injected).unwrap();
+    let claims = f.claims("POST", "/v4/sessions", &injected);
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/sessions", &injected, &claims))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(table_rows(&f.runtime.config), before);
+    let mut boundary = original;
+    boundary["user_email"] = json!(format!("{}@example.test", "a".repeat(241)));
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/sessions", &body, &boundary))
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn signed_email_change_keeps_owner_and_historical_attribution_but_not_replay_authority() {
+    let f = Fixture::new(AuthMode::Operations);
+    let body = initial();
+    let original = f.claims("POST", "/v4/sessions", &body);
+    let (status, first) = f
+        .send(f.operations("POST", "/v4/sessions", &body, &original))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mut current = original.clone();
+    current["user_email"] = json!("employee+changed@example.test");
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/sessions", &body, &current))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    current["jti"] = json!("52345678-1234-4234-8234-123456789abc");
+    let (status, retry) = f
+        .send(f.operations("POST", "/v4/sessions", &body, &current))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry, first);
+    let mut other = current.clone();
+    other["user_id"] = json!("62345678-1234-4234-8234-123456789abc");
+    other["jti"] = json!("72345678-1234-4234-8234-123456789abc");
+    assert_eq!(
+        f.send(f.operations("POST", "/v4/sessions", &body, &other))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let event = "82345678-1234-4234-8234-123456789abc";
+    let path = format!("/v4/sessions/{SESSION}/notes");
+    let notes = serde_json::to_vec(&json!({"event_id":event,"revision":2,"title":"Updated notes"}))
+        .unwrap();
+    let mut claims = f.claims("PATCH", &path, &notes);
+    claims["event_id"] = json!(event);
+    claims["user_email"] = current["user_email"].clone();
+    claims["jti"] = json!("92345678-1234-4234-8234-123456789abc");
+    assert_eq!(
+        f.send(f.operations("PATCH", &path, &notes, &claims))
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    let db = rusqlite::Connection::open_with_flags(
+        f.runtime.config.data_dir.join("inbox.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let history: Vec<(String, String)> = db.prepare(
+        "SELECT json_extract(owner,'$.user_id'),user_email FROM webhook_v4_events ORDER BY revision",
+    ).unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
+        .collect::<Result<_, _>>().unwrap();
+    assert_eq!(
+        history,
+        vec![
+            (
+                "42345678-1234-4234-8234-123456789abc".into(),
+                "employee@example.test".into()
+            ),
+            (
+                "42345678-1234-4234-8234-123456789abc".into(),
+                "employee+changed@example.test".into()
+            ),
+        ]
+    );
+    drop(db);
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn consumer_readiness_keeps_the_person_free_five_field_contract() {
+    let f = Fixture::new(AuthMode::Consumer);
+    let (status, ready) = f.send(f.consumer("POST", "/v4/check", b"")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        ready,
+        json!({"version":4,"state":"ready","auth_mode":"consumer",
+        "binding_sha256":f.runtime.binding_sha256,"chunk_size":1048576})
+    );
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
 }

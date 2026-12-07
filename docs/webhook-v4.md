@@ -200,9 +200,25 @@ UUID; its receiver owner is not relabelled as a named user.
 Business uses pinned Ed25519 Operations DATA claims `v:2,contract_version:4`,
 existing environment-specific `typ`/issuer/audience, exact org/receiver/user/session/event,
 method/path/body hash, all six effective `features`, activated `binding_sha256`,
-scopes, jti and time claims (maximum300seconds). Only verified signed `org_id`
-and employee `user_id` become database attribution. The meeting body contains
-neither. Keep attribution separate from the current snapshot and original event bytes.
+scopes, jti and time claims (maximum 300 seconds). Required `user_email` is the
+work email Operations verified for that authenticated employee and company
+membership when issuing the proof. Neither the app's grant request nor the meeting
+JSON supplies it. The receiver rejects missing, non-string or noncanonical email;
+it never trusts a caller label, decodes a speaker name into identity or performs an
+online user lookup.
+
+The issuer trims/lowercases verified email at identity ingestion. The wire value
+must already be lowercase ASCII, at most 254 bytes, and match the shared
+[email definition](../schema/webhook.schema.json). The receiver does not repair it,
+remove plus tags, fold aliases or infer a company from its domain.
+
+Stable ownership remains `(org_id, user_id, receiver_id)`: the stored user UUID is
+the authenticated Aurora account ID, not a hash of mutable email. A later valid
+proof may carry a changed verified email for that same user. Each metadata event
+and immutable audio initialization keeps its **first-admitted** signed email;
+retries, status, chunks and completion never overwrite it. Raw recording bytes,
+their hashes, resource ownership and metadata receipts are unchanged. Keep this
+attribution separate from the current snapshot and original event bytes.
 
 The six permission keys are `recording.transcript`, `recording.audio`, `notes.title`,
 `notes.summary`, `notes.action_items`, `business.sales`. Every supplied/cleared field
@@ -267,27 +283,38 @@ the storage upgrade. `serve` never silently migrates or adopts an unapproved
 configuration. Full storage is refused rather than silently deleting permanent
 recordings. Changing a config file alone does not activate it.
 
-An authenticated **empty POST `/v4/check`** returns only
-`{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}` and performs
-no session, replay, media or destination write. Operations CHECK is a distinct
-sole-check shape: no user/session/event/features/binding. It cannot authorize DATA,
-and DATA cannot authorize CHECK. An unauthenticated health check is not qualification.
+An authenticated **empty POST `/v4/check`** returns
+`{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}`.
+Operations adds required `attribution_version:1`; personal mode keeps the original
+five fields. CHECK contains no email/person and performs no session, replay, media
+or destination write. Its proof is a distinct sole-check shape without
+user/session/event/features/binding. It cannot authorize DATA, and DATA cannot
+authorize CHECK. An unauthenticated health check is not qualification.
 
 Operations qualification observes the exact deployment-controlled allowlisted
-URL/environment/org/receiver, refuses redirects, and stores the returned binding
-with the exact settings revision. An owner-entered URL or app-reported success is
-not qualification. **Qualification is not activation.** Activation additionally
-requires reviewed settlement of any previously queued deliveries. Only an activated
-exact tuple can advertise the current protocol to a native policy request with
-`X-Aurora-Webhook-Version:4`. After activation, superseded grants stop for that
-receiver, so queued deliveries must be settled first.
+URL/environment/org/receiver, refuses redirects, and requires the attribution
+marker before storing the returned binding with the exact settings revision.
+Missing or unsupported markers fail closed. An owner-entered URL or app-reported
+success is not qualification. **Qualification is not activation.** Activation
+additionally requires reviewed settlement of previously queued deliveries.
+
+Updated Business apps must send both `X-Aurora-Webhook-Version:4` and
+`X-Aurora-Webhook-Attribution:1` on policy and upload-grant requests to Operations.
+Missing/unsupported attribution support returns `409 client_update_required`
+before granting authority or consuming an upload device proof. The hint supplies
+no identity or permission. The existing settings and pre-capture disclosure must
+say: “Your verified work email goes to the company server with each upload.”
+Only an activated exact tuple can advertise the current protocol. Queued requests
+stay frozen to their original binding; never retarget them to bypass an update.
 
 The binding digest is domain-separated SHA256 over deterministic nonsecret approved
-V4 features/retention/limits and pinned trust/receiver identity, not credentials,
-paths or timestamps. Operations resolves it from the activation record; every DATA
-proof must match the receiver's current approved binding before any data receipt.
-Changing URL, identity, features, contract or trust/settings requires requalification
-and separate reactivation. Source publication alone does neither.
+features/retention/limits and pinned trust/receiver identity, not credentials,
+paths or timestamps. Operations adds top-level `attribution_version:1` to its
+recursively sorted binding JSON; personal mode's binding is unchanged.
+Operations resolves the digest from the activation record; every DATA proof must
+match the receiver's current approved binding before any data receipt. Changing
+URL, identity, features, contract or trust/settings requires requalification and
+separate reactivation. Source publication alone does neither.
 
 ## Retention and export
 
@@ -309,6 +336,12 @@ separately approve a protected capture of still-retained content **including
 media**, plus an explicit hold/archive decision. `backup` copies SQLite only,
 not audio. Already expired content cannot be recovered by choosing permanence.
 Never rewrite or replay queued requests to make them fit a different format.
+
+The verified-email storage upgrade is additive and offline (`plan`, backup
+including media, then `apply --approve` with the receiver stopped). Existing
+event/audio email columns remain null: no profile lookup or retroactive fill can
+establish what an earlier proof said. Email clears with that event's payload or
+audio expiry/owner erasure; minimal stable-ID deduplication metadata can remain.
 
 ## Optional personal folder and agent delivery
 
@@ -336,15 +369,17 @@ remain separate checks.
 
 ## Read-only database attribution example
 
-The original request contains no authenticated user fields. A company proof's
-verified organization and employee UUIDs are stored in the separate `owner`
-column. Select one approved event with a read-only connection and bound parameters:
+The original request contains no authenticated user fields. Stable organization
+and employee UUIDs are stored in the separate `owner` column; the first-admitted
+signed work email is `webhook_v4_events.user_email`. Select one approved event with
+a read-only connection and bound parameters:
 
 ```sql
 SELECT e.session_id, e.event_id, e.revision, e.method, e.path, e.body_sha256,
        json_extract(e.owner, '$.auth_mode') AS auth_mode,
        json_extract(e.owner, '$.org_id') AS verified_org_id,
-       json_extract(e.owner, '$.user_id') AS verified_employee_id
+       json_extract(e.owner, '$.user_id') AS verified_employee_id,
+       e.user_email AS verified_employee_email
 FROM webhook_v4_events AS e
 WHERE e.session_id = :session_id AND e.event_id = :event_id
   AND json_extract(e.owner, '$.org_id') = :org_id
@@ -366,7 +401,8 @@ not a signed proof or a database dump:
   "body_sha256": "33a814098488a00b6e2027cccd5a533595ba7f1d5ebb16088b7e87898e68f7ab",
   "auth_mode": "operations",
   "verified_org_id": "example-company",
-  "verified_employee_id": "20000000-0000-4000-8000-000000000001"
+  "verified_employee_id": "20000000-0000-4000-8000-000000000001",
+  "verified_employee_email": "employee@example.test"
 }
 ```
 
@@ -375,11 +411,17 @@ The digest hashes that exact example file, including its formatting. Its speaker
 employee creates a different verified uploader; neither the body nor the original
 company invitation can override it.
 
-In Business mode the organization/employee UUIDs are copied only from the verified
-signed proof. In Consumer mode they are null; no employee is invented from the
-local computer or a speaker label. The current materialized meeting is
-`webhook_v4_sessions.snapshot`; each `webhook_v4_events.raw` is a different original
-request with its own digest/method/path and revision. Never call the current
-snapshot the original signed payload. Offline export writes `snapshot.json`,
-exact `event-REVISION.json` files, a separate `events.jsonl` attribution/digest
-ledger, optional completed `audio.bin` and a final `receipt.json`.
+For Business, IDs and email come only from the verified signed proof. Consumer
+has no verified employee identity/email; older stored events may have null email,
+which must not be reconstructed. This is attribution at first admission, not a
+live employee directory. `webhook_v4_audio.user_email` similarly records the
+artifact's initialization proof, including audio-only recordings.
+
+The current materialized meeting is `webhook_v4_sessions.snapshot`; each
+`webhook_v4_events.raw` is a different original request with its own digest,
+method/path and revision. Never call the current snapshot the original signed
+payload. Offline export writes `snapshot.json`, exact `event-REVISION.json` files,
+an `events.jsonl` ledger with each event's separate `verified_owner` and
+`verified_user_email`, optional completed `audio.bin` and a final `receipt.json`.
+Its audio entry carries the artifact's original `verified_user_email`; it is not
+silently replaced by the latest metadata email.

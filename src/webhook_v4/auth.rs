@@ -54,6 +54,7 @@ struct Data {
     org_id: String,
     receiver_id: String,
     user_id: String,
+    user_email: String,
     session_id: String,
     event_id: String,
     method: String,
@@ -93,6 +94,28 @@ fn times(iat: i64, nbf: i64, exp: i64, at: i64) -> bool {
         && exp.checked_sub(iat).is_some_and(|v| v <= 300)
         && nbf <= at.saturating_add(30)
         && exp > at
+}
+
+pub(crate) fn valid_user_email(value: &str) -> bool {
+    if value.len() > 254 {
+        return false;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    let alphanumeric = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    !local.is_empty()
+        && local
+            .bytes()
+            .all(|b| alphanumeric(b) || b".!#$%&'*+/=?^_`{|}~-".contains(&b))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            let bytes = label.as_bytes();
+            !bytes.is_empty()
+                && alphanumeric(bytes[0])
+                && alphanumeric(bytes[bytes.len() - 1])
+                && bytes.iter().all(|b| alphanumeric(*b) || *b == b'-')
+        })
 }
 impl Auth {
     pub(crate) fn new(runtime: Runtime, secrets: Option<Arc<Secrets>>) -> anyhow::Result<Self> {
@@ -158,6 +181,7 @@ impl Auth {
                         org_id: None,
                         user_id: None,
                     },
+                    user_email: None,
                     session_id: op.session_id.clone().unwrap_or_default(),
                     event_id: id.into(),
                     features: self.runtime.settings().features,
@@ -222,6 +246,7 @@ impl Auth {
                             .map(String::as_str)
                             .ne(scopes.iter().copied())
                         || !valid_uuid(&c.user_id)
+                        || !valid_user_email(&c.user_email)
                         || !valid_uuid(&c.session_id)
                         || !valid_uuid(&c.event_id)
                         || !valid_uuid(&c.jti)
@@ -242,6 +267,7 @@ impl Auth {
                             org_id: Some(c.org_id),
                             user_id: Some(c.user_id),
                         },
+                        user_email: Some(c.user_email),
                         session_id: c.session_id,
                         event_id: c.event_id,
                         features: c.features,

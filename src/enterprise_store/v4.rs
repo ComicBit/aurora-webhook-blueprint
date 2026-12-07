@@ -304,14 +304,14 @@ fn erase_metadata(db: &Connection, id: &str, at: i64, ttl: i64, disposition: &st
     db.execute("UPDATE events SET raw=NULL,disposition=?2 WHERE receipt_id IN (SELECT 'v4:'||event_id FROM webhook_v4_events WHERE session_id=?1)", params![id,disposition])?;
     db.execute("UPDATE webhook_v4_sessions SET state='erased',snapshot=NULL,purge_at=?2 WHERE session_id=?1 AND state!='erased'", params![id,purge_at])?;
     db.execute(
-        "UPDATE webhook_v4_events SET raw=NULL WHERE session_id=?1 AND raw IS NOT NULL",
+        "UPDATE webhook_v4_events SET raw=NULL,user_email=NULL WHERE session_id=?1 AND raw IS NOT NULL",
         [id],
     )?;
     Ok(())
 }
 
 fn expire_audio(db: &Connection, id: &str, at: i64, ttl: i64) -> Result<()> {
-    db.execute("UPDATE webhook_v4_audio SET state='expired',purge_at=?2 WHERE session_id=?1 AND state!='expired'", params![id,deadline(at,ttl)?])?;
+    db.execute("UPDATE webhook_v4_audio SET state='expired',user_email=NULL,purge_at=?2 WHERE session_id=?1 AND state!='expired'", params![id,deadline(at,ttl)?])?;
     Ok(())
 }
 
@@ -369,12 +369,18 @@ impl V4Store {
             || principal.owner.receiver_id != runtime.receiver_id
             || match principal.owner.auth_mode {
                 AuthMode::Consumer => {
-                    principal.owner.org_id.is_some() || principal.owner.user_id.is_some()
+                    principal.owner.org_id.is_some()
+                        || principal.owner.user_id.is_some()
+                        || principal.user_email.is_some()
                 }
                 AuthMode::Operations => {
                     principal.owner.org_id.as_deref()
                         != runtime.config.enterprise().map(|(_, s)| s.org_id.as_str())
                         || principal.owner.user_id.is_none()
+                        || !principal
+                            .user_email
+                            .as_deref()
+                            .is_some_and(webhook_v4::auth::valid_user_email)
                 }
             }
         {
@@ -574,7 +580,7 @@ impl V4Store {
             };
             created.push("events.jsonl".to_owned());
             let mut history = new_private_file(&dir, "events.jsonl")?;
-            let mut statement=self.inner.db.prepare("SELECT event_id,revision,body_sha256,method,path,raw,received_at,owner FROM webhook_v4_events WHERE session_id=?1 ORDER BY revision")?;
+            let mut statement=self.inner.db.prepare("SELECT event_id,revision,body_sha256,method,path,raw,received_at,owner,user_email FROM webhook_v4_events WHERE session_id=?1 ORDER BY revision")?;
             let mut rows = statement.query([session_id])?;
             while let Some(row) = rows.next()? {
                 let revision: u32 = row.get(1)?;
@@ -601,7 +607,8 @@ impl V4Store {
                     &mut history,
                     &json!({"event_id":row.get::<_,String>(0)?,"session_id":session_id,
                     "revision":revision,"body_sha256":digest,"method":row.get::<_,String>(3)?,"canonical_path":row.get::<_,String>(4)?,
-                    "received_at":row.get::<_,i64>(6)?,"verified_owner":serde_json::from_str::<Value>(&verified_owner)?,"raw_file":raw_file}),
+                    "received_at":row.get::<_,i64>(6)?,"verified_owner":serde_json::from_str::<Value>(&verified_owner)?,
+                    "verified_user_email":row.get::<_,Option<String>>(8)?,"raw_file":raw_file}),
                 )?;
                 history.write_all(b"\n")?;
             }
@@ -626,12 +633,21 @@ impl V4Store {
                 );
                 target.sync_all()?;
             }
+            let audio_email: Option<String> = if audio.is_some() {
+                self.inner.db.query_row(
+                    "SELECT user_email FROM webhook_v4_audio WHERE session_id=?1",
+                    [session_id],
+                    |row| row.get(0),
+                )?
+            } else {
+                None
+            };
             let receipt = serde_json::to_vec_pretty(
                 &json!({"format_version":1,"contract_version":4,"session_id":session_id,
                 "verified_owner":serde_json::from_str::<Value>(&session.owner)?,"latest_revision":session.revision,
                 "action_high_water":session.high_water,"snapshot_file":snapshot_digest.as_ref().map(|_|"snapshot.json"),
                 "snapshot_sha256":snapshot_digest,"snapshot_is_original_event":false,"events_file":"events.jsonl",
-                "metadata_expires_at":session.expires_at,"audio":audio.as_ref().map(|a|json!({"descriptor":a.descriptor,"file":"audio.bin","expires_at":a.expires_at}))}),
+                "metadata_expires_at":session.expires_at,"audio":audio.as_ref().map(|a|json!({"descriptor":a.descriptor,"file":"audio.bin","expires_at":a.expires_at,"verified_user_email":audio_email}))}),
             )?;
             fs::fsync(&dir)?;
             created.push(".receipt.tmp".to_owned());
@@ -824,7 +840,7 @@ fn metadata(
     } else {
         db.execute("UPDATE webhook_v4_sessions SET latest_revision=?2,action_high_water=?3,snapshot=?4,state='live',completed_at=coalesce(completed_at,?5),expires_at=?6 WHERE session_id=?1",params![p.session_id,next.revision,high_water,snapshot,at,expires_at])?;
     }
-    db.execute("INSERT INTO webhook_v4_events(event_id,session_id,revision,owner,body_sha256,method,path,raw,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![p.event_id,p.session_id,next.revision,owner,p.body_sha256,operation.method,operation.path,raw.as_ref(),at])?;
+    db.execute("INSERT INTO webhook_v4_events(event_id,session_id,revision,owner,user_email,body_sha256,method,path,raw,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![p.event_id,p.session_id,next.revision,owner,p.user_email,p.body_sha256,operation.method,operation.path,raw.as_ref(),at])?;
     if destination_count != 0 {
         let receipt = format!("v4:{}", p.event_id);
         let expiry = expires_at.unwrap_or(i64::MAX);
@@ -926,7 +942,7 @@ fn audio_request(
         if current.is_none() {
             db.execute("INSERT INTO webhook_v4_sessions(session_id,owner,state,admitted_at) VALUES(?1,?2,'shell',?3)",params![p.session_id,owner,at])?;
         }
-        db.execute("INSERT INTO webhook_v4_audio(session_id,artifact_id,length,sha256,media_type,storage_id,reserved_bytes,state,admitted_at,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?3,'uploading',?7,?8)",params![p.session_id,descriptor.artifact_id,descriptor.length as i64,descriptor.sha256,descriptor.media_type,storage_id,at,expires_at])?;
+        db.execute("INSERT INTO webhook_v4_audio(session_id,artifact_id,length,sha256,media_type,storage_id,reserved_bytes,state,admitted_at,expires_at,user_email) VALUES(?1,?2,?3,?4,?5,?6,?3,'uploading',?7,?8,?9)",params![p.session_id,descriptor.artifact_id,descriptor.length as i64,descriptor.sha256,descriptor.media_type,storage_id,at,expires_at,p.user_email])?;
         return Ok(Audio {
             descriptor,
             storage_id,

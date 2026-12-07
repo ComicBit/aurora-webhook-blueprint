@@ -37,9 +37,12 @@ serve/doctor load the config-adjacent .env (or required --env-file PATH); proces
 values win and restart reloads. Other commands/the Python sender do not load it.
 
 Business requires separately authorized pinned Operations proofs/qualification/
-activation. Verified signed org/user attribution is separate from untrusted content;
-speaker IDs/labels are recording-local, not verified people. Never use public
-synthetic pins for real company data or make unauthorized Operations/provider calls.
+activation. Signed org/user IDs are stable ownership; issuer-verified user_email
+is separate first-admission attribution, never app/body input or an email-derived
+key. Preserve historical event/audio email across retries and address changes.
+Updated Business disclosure and attribution capability must precede grants;
+Consumer identity remains unchanged. Speaker IDs/labels are not verified people.
+Never use public synthetic pins or make unauthorized Operations/provider calls.
 
 Optional Consumer routing requires webhook_v4.consumer_destinations:true and
 approved destinations. Each new metadata event routes its individual exact request,

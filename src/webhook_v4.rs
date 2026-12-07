@@ -3,6 +3,8 @@ pub(crate) mod auth;
 pub(crate) mod http;
 pub(crate) mod wire;
 
+pub(crate) const ATTRIBUTION_VERSION: u8 = 1;
+
 use crate::{config::Config, enterprise_auth::TrustProfile};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
@@ -135,7 +137,7 @@ impl Runtime {
             }
         };
         // serde_json::Map is key-sorted (preserve_order is not enabled).
-        let value = json!({
+        let mut value = json!({
             "version": 4, "auth_mode": settings.auth_mode, "receiver_id": receiver_id,
             "settings": {
                 "features": settings.features,
@@ -149,6 +151,9 @@ impl Runtime {
             },
             "trust": trust,
         });
+        if settings.auth_mode == AuthMode::Operations {
+            value["attribution_version"] = json!(ATTRIBUTION_VERSION);
+        }
         let mut digest = Sha256::new();
         digest.update(b"aurora-webhook-v4-binding\0");
         serde_json::to_writer(&mut DigestWriter(&mut digest), &value)?;
@@ -194,6 +199,7 @@ pub(crate) struct Replay {
 
 pub(crate) struct Principal {
     pub(crate) owner: Owner,
+    pub(crate) user_email: Option<String>,
     pub(crate) session_id: String,
     pub(crate) event_id: String,
     pub(crate) features: Features,

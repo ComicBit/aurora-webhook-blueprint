@@ -15,8 +15,11 @@ Choose **one configured V4 authentication mode per inbox**, never fallback:
 - **Business:** pinned Ed25519 Operations proofs bound to environment,
   organization, receiver, verified user, session/event, method/path/body digest,
   scopes and short-lived replay identity. DATA requires the currently activated
-  approved binding. Only verified signed `org_id`/`user_id` become database
-  uploader attribution, stored separately from untrusted recording content.
+  approved binding. Verified signed `org_id`/`user_id` establish stable ownership;
+  required canonical `user_email` records the email attested by Operations after
+  identity/company-membership checks. Each first-admitted metadata event and audio
+  artifact preserves that email independently of mutable profile data and retries.
+  It is never a hash-derived key, body field or verified speaker identity.
   Do not trust body identity, speaker labels, an invitation requester, WorkOS
   tokens or public synthetic pins as employee proof. No issuer private key or
   online license-seat lookup belongs in the receiver.
@@ -36,6 +39,10 @@ An authenticated empty `POST /v4/check` writes no session, replay record or medi
 and creates no destination work. Business CHECK and DATA proofs are distinct
 and cannot substitute for each other. Qualification is not activation; changing
 the binding-relevant settings requires requalification and separate activation.
+Operations additionally requires its CHECK response's `attribution_version:1`
+and an attribution-aware binding. Updated native policy/grant requests declare
+`X-Aurora-Webhook-Attribution:1` only with the email disclosure; older clients are
+refused before authority. Consumer CHECK, signing and binding remain unchanged.
 Do not infer either from a source change, hostname or app-reported success.
 
 Keep a literal loopback listener behind authorized private HTTPS; never Funnel,
@@ -133,6 +140,10 @@ retention cancels pending Consumer jobs and removes queued raw payloads/results.
 Minimal verified receipt metadata remains for deduplication. Neither operation
 recalls published folders, admitted provider work or remote histories.
 Folder exports are independent retained copies, not a database view.
+Verified event/audio email clears with the corresponding payload/media expiry or
+owner erasure. Older rows stay null; neither a directory lookup nor restore is
+authority to invent historical attribution. Retained stable-ID deduplication
+metadata does not turn a past email into the current employee address.
 
 Logical deletion is not forensic erasure: SQLite/WAL/free pages, snapshots,
 SSDs, backups, runtime profiles and provider histories can retain data.

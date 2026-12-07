@@ -145,6 +145,8 @@ fn principal(store: &V4Store, request: &webhook_v4::Request, event: &str, at: i6
                 .then(|| "test-org".into()),
             user_id: (runtime.settings().auth_mode == AuthMode::Operations).then(|| id(300)),
         },
+        user_email: (runtime.settings().auth_mode == AuthMode::Operations)
+            .then(|| "employee@example.test".into()),
         session_id: SESSION.into(),
         event_id: event.into(),
         features: all(),
@@ -895,11 +897,16 @@ fn export_preserves_raw_history_separately_from_snapshot_and_verified_audio() {
     let receipt: Value =
         serde_json::from_slice(&std::fs::read(output.join("receipt.json")).unwrap()).unwrap();
     assert_eq!(receipt["verified_owner"]["user_id"], id(300));
+    assert_eq!(
+        receipt["audio"]["verified_user_email"],
+        "employee@example.test"
+    );
     assert_eq!(receipt["snapshot_is_original_event"], false);
     let history = std::fs::read_to_string(output.join("events.jsonl")).unwrap();
     let first: Value = serde_json::from_str(history.lines().next().unwrap()).unwrap();
     assert_eq!(first["body_sha256"], hex::encode(Sha256::digest(&raw)));
     assert_eq!(first["canonical_path"], "/v4/sessions");
+    assert_eq!(first["verified_user_email"], "employee@example.test");
     assert!(store.export(SESSION, &output, 103).is_err());
     assert!(
         store
@@ -926,6 +933,7 @@ fn disabled_v4_is_maintenance_only_and_identity_cannot_switch_after_disable() {
             org_id: Some("test-org".into()),
             user_id: Some(id(300)),
         },
+        user_email: Some("employee@example.test".into()),
         session_id: SESSION.into(),
         event_id: id(1),
         features: all(),
@@ -1804,4 +1812,181 @@ fn consumer_destinations_storage_capacity_charges_raw_copy_and_existing_result_r
     )
     .unwrap();
     assert_eq!(total_usage(&store.inner.db).unwrap().bytes, exact_budget);
+}
+
+#[test]
+fn email_changes_preserve_metadata_audio_attribution_and_stable_owner_across_restart() {
+    let fixture = Fixture::new(None);
+    let mut store = fixture.store();
+    let first = create(&mut store, 100);
+    init(&mut store, b"abc", 100);
+    let original_owner = session(&store.inner.db, SESSION).unwrap().unwrap().owner;
+    let execute = |store: &mut V4Store, req: webhook_v4::Request, event: &str, at| {
+        let mut p = principal(store, &req, event, at);
+        p.user_email = Some("employee+changed@example.test".into());
+        store.execute(req, p, at)
+    };
+    let descriptor = request(
+        "POST",
+        &format!("/v4/sessions/{SESSION}/audio"),
+        json!({"artifact_id":ARTIFACT,"length":3,"sha256":hex::encode(Sha256::digest(b"abc")),"media_type":"audio/wav"}),
+    );
+    assert!(
+        !execute(&mut store, descriptor, ARTIFACT, 101)
+            .unwrap()
+            .created
+    );
+    execute(&mut store, empty("GET", ""), ARTIFACT, 101).unwrap();
+    execute(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    execute(&mut store, empty("POST", "/complete"), ARTIFACT, 102).unwrap();
+    let notes = request(
+        "PATCH",
+        &format!("/v4/sessions/{SESSION}/notes"),
+        json!({"event_id":id(2),"revision":2,"title":"Later notes"}),
+    );
+    execute(&mut store, notes, &id(2), 103).unwrap();
+    drop(store);
+    let mut store = fixture.store();
+    let retry = execute(
+        &mut store,
+        request("POST", "/v4/sessions", initial(1)),
+        &id(1),
+        104,
+    )
+    .unwrap();
+    assert!(!retry.created);
+    assert_eq!(retry.body, first.body);
+    assert_eq!(
+        session(&store.inner.db, SESSION).unwrap().unwrap().owner,
+        original_owner
+    );
+    let output = fixture
+        .config
+        .data_dir
+        .parent()
+        .unwrap()
+        .join("email-export");
+    store.export(SESSION, &output, 105).unwrap();
+    let history: Vec<Value> = std::fs::read_to_string(output.join("events.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(history[0]["verified_user_email"], "employee@example.test");
+    assert_eq!(
+        history[1]["verified_user_email"],
+        "employee+changed@example.test"
+    );
+    assert_eq!(history[0]["verified_owner"], history[1]["verified_owner"]);
+    assert_eq!(
+        std::fs::read(output.join("event-1.json")).unwrap(),
+        serde_json::to_vec(&initial(1)).unwrap()
+    );
+    let current: Value =
+        serde_json::from_slice(&std::fs::read(output.join("snapshot.json")).unwrap()).unwrap();
+    assert!(current.get("user_email").is_none());
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(output.join("receipt.json")).unwrap()).unwrap();
+    assert_eq!(
+        receipt["audio"]["verified_user_email"],
+        "employee@example.test"
+    );
+    assert_eq!(std::fs::read(output.join("audio.bin")).unwrap(), b"abc");
+    store.delete(SESSION, 106).unwrap();
+    let retained_emails: i64 = store.inner.db.query_row(
+        "SELECT (SELECT count(*) FROM webhook_v4_events WHERE user_email IS NOT NULL) + (SELECT count(*) FROM webhook_v4_audio WHERE user_email IS NOT NULL)",
+        [], |row| row.get(0)).unwrap();
+    assert_eq!(retained_emails, 0);
+}
+
+#[test]
+fn audio_only_export_has_first_signed_email_and_expiry_clears_email_with_each_resource() {
+    let fixture = Fixture::new(Some(2));
+    let mut store = fixture.store();
+    init(&mut store, b"abc", 100);
+    run(&mut store, chunk(0, b"abc", 3), ARTIFACT, 101).unwrap();
+    run(&mut store, empty("POST", "/complete"), ARTIFACT, 102).unwrap();
+    let output = fixture
+        .config
+        .data_dir
+        .parent()
+        .unwrap()
+        .join("audio-only-email");
+    store.export(SESSION, &output, 103).unwrap();
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(output.join("receipt.json")).unwrap()).unwrap();
+    assert_eq!(
+        receipt["audio"]["verified_user_email"],
+        "employee@example.test"
+    );
+    assert_eq!(
+        std::fs::read_to_string(output.join("events.jsonl")).unwrap(),
+        ""
+    );
+    assert!(!output.join("snapshot.json").exists());
+    create(&mut store, 103);
+    store.expire(104).unwrap();
+    let audio_email: Option<String> = store
+        .inner
+        .db
+        .query_row(
+            "SELECT user_email FROM webhook_v4_audio WHERE session_id=?1",
+            [SESSION],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audio_email, None);
+    let event_email: Option<String> = store
+        .inner
+        .db
+        .query_row(
+            "SELECT user_email FROM webhook_v4_events WHERE event_id=?1",
+            [id(1)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(event_email.as_deref(), Some("employee@example.test"));
+    store.expire(105).unwrap();
+    let event_email: Option<String> = store
+        .inner
+        .db
+        .query_row(
+            "SELECT user_email FROM webhook_v4_events WHERE event_id=?1",
+            [id(1)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(event_email, None);
+}
+
+#[test]
+fn serving_an_unupgraded_attribution_inbox_fails_before_any_runtime_work() {
+    let Fixture {
+        config,
+        _owner,
+        _temp,
+    } = Fixture::new(None);
+    drop(_owner);
+    let db = Connection::open(config.data_dir.join("inbox.sqlite3")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER webhook_v4_event_email; DROP TRIGGER webhook_v4_audio_email;
+        ALTER TABLE webhook_v4_events DROP COLUMN user_email;
+        ALTER TABLE webhook_v4_audio DROP COLUMN user_email; PRAGMA user_version=4;",
+    )
+    .unwrap();
+    drop(db);
+    let error = Store::open(&config, StoreMode::Serve).err().unwrap();
+    assert!(error.to_string().contains("offline attribution upgrade"));
+    let db = Connection::open(config.data_dir.join("inbox.sqlite3")).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM webhook_v4_events", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
 }

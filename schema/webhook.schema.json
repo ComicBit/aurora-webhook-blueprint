@@ -43,6 +43,13 @@
         }
       ]
     },
+    "VerifiedUserEmail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 254,
+      "pattern": "^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?![\\s\\S])",
+      "description": "Work email attested by Operations after existing identity and company-membership checks. Issuer ingestion trims/lowercases; receiver rejects noncanonical values without repairing them. ASCII only; no alias, plus-tag or Unicode folding. Attribution at proof issuance, never a stable identity key or a field accepted in recording JSON."
+    },
     "Uuid": {
       "type": "string",
       "minLength": 36,
@@ -918,6 +925,9 @@
         },
         "chunk_size": {
           "const": 1048576
+        },
+        "attribution_version": {
+          "const": 1
         }
       },
       "required": [
@@ -928,7 +938,18 @@
         "chunk_size"
       ],
       "additionalProperties": false,
-      "description": "Authenticated no-write check. No session/user/customer fields, replay reservation or content writes."
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "auth_mode": {"const": "operations"}
+            }
+          },
+          "then": {"required": ["attribution_version"]},
+          "else": {"not": {"required": ["attribution_version"]}}
+        }
+      ],
+      "description": "Authenticated no-write check. Operations requires attribution_version:1 to qualify signed work-email attribution. Consumer retains its five-field receipt without this marker. No person/email, replay reservation or content writes."
     },
     "Error": {
       "type": "object",
@@ -1335,6 +1356,9 @@
         "user_id": {
           "$ref": "#/$defs/Uuid"
         },
+        "user_email": {
+          "$ref": "#/$defs/VerifiedUserEmail"
+        },
         "session_id": {
           "$ref": "#/$defs/Uuid"
         },
@@ -1364,6 +1388,7 @@
         "nbf",
         "exp",
         "user_id",
+        "user_email",
         "session_id",
         "event_id",
         "features",

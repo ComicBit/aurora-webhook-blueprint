@@ -17,5 +17,10 @@
   and offline contract validation.
 - Personal folder and agent destinations require an explicit current-intake opt-in;
   company intake cannot activate those destinations.
+- Added signed verified work-email attribution to company delivery, with stable
+  account/company IDs, immutable first-event/audio provenance and explicit
+  attribution-aware app/receiver qualification. Recording JSON stays unchanged.
+- Added an offline additive attribution-storage upgrade without historical email
+  backfill; payload/media erasure also clears its corresponding stored email.
 
 Earlier releases remain in the repository's [Git history](https://github.com/ComicBit/aurora-webhook-blueprint/commits/main/).

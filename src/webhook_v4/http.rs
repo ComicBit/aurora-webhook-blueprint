@@ -233,11 +233,15 @@ async fn handle(State(app): State<App>, request: HttpRequest<Body>) -> Response 
         Ok(p) => p,
         Err(f) => return failure(f),
     };
-    let principal=match verified {
+    let principal = match verified {
         Verified::Check => {
-            return protect(Json(serde_json::json!({"version":4,"state":"ready","auth_mode":app.runtime.settings().auth_mode,"binding_sha256":app.runtime.binding_sha256,"chunk_size":1<<20})).into_response())
-        },
-        Verified::Data(principal)=>principal,
+            let mut ready = serde_json::json!({"version":4,"state":"ready","auth_mode":app.runtime.settings().auth_mode,"binding_sha256":app.runtime.binding_sha256,"chunk_size":1<<20});
+            if app.runtime.settings().auth_mode == super::AuthMode::Operations {
+                ready["attribution_version"] = serde_json::json!(super::ATTRIBUTION_VERSION);
+            }
+            return protect(Json(ready).into_response());
+        }
+        Verified::Data(principal) => principal,
     };
     let (reply, rx) = oneshot::channel();
     match app.tx.try_send(Job {

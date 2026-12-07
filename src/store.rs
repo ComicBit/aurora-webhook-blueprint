@@ -15,11 +15,13 @@ use std::{
 };
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
+const WEBHOOK_SCHEMA: i64 = 4;
 const ENTERPRISE_IDENTITY_SCHEMA: i64 = 3;
 const ENTERPRISE_UPLOAD_SCHEMA: i64 = 2;
 const ENTERPRISE_MIGRATION: &str = include_str!("../migrations/002-enterprise.sql");
 const V4_MIGRATION: &str = include_str!("../migrations/004-webhook-v4.sql");
+const ATTRIBUTION_MIGRATION: &str = include_str!("../migrations/005-verified-email.sql");
 const MAX_ATTEMPTS: i64 = 10;
 const MAX_PLANS: i64 = 100;
 const WAL_HIGH_WATER: u64 = 64 * 1024 * 1024;
@@ -277,6 +279,15 @@ impl Store {
                     crate::enterprise_store::v4::validate_bound(&connection, input)?;
                 }
             }
+            WEBHOOK_SCHEMA if matches!(mode, Mode::Serve | Mode::EnterpriseAdmin) => bail!(
+                "inbox needs an offline attribution upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
+            ),
+            WEBHOOK_SCHEMA => {
+                if mode != Mode::Apply {
+                    enterprise_identity::validate_bound(&connection, input)?;
+                    crate::enterprise_store::v4::validate_bound(&connection, input)?;
+                }
+            }
             ENTERPRISE_IDENTITY_SCHEMA if mode == Mode::Serve => bail!(
                 "inbox schema v3 needs an offline upgrade; back up with `backup`, then review `plan` and run `apply --approve`"
             ),
@@ -353,8 +364,13 @@ impl Store {
                     )
                     .context("cannot migrate Enterprise identity; preserve the original backup")?;
                 }
-                tx.execute_batch(V4_MIGRATION)
-                    .context("cannot migrate V4; preserve the original backup and media")?;
+                if version < WEBHOOK_SCHEMA {
+                    tx.execute_batch(V4_MIGRATION)
+                        .context("cannot migrate V4; preserve the original backup and media")?;
+                }
+                tx.execute_batch(ATTRIBUTION_MIGRATION).context(
+                    "cannot migrate verified attribution; preserve the original backup and media",
+                )?;
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             if mode == Mode::Apply {

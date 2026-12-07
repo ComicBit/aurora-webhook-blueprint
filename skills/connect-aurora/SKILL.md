@@ -81,10 +81,15 @@ root, and performs no network/authentication/model probe. No approval to repair
 provider setup, use personal profiles or weaken safety follows from failure.
 
 Business uses pinned Operations proofs and separate qualification/activation,
-not Consumer keys or public fixture pins. Only verified signed organization/
-user IDs establish uploader attribution. Speaker IDs/labels are recording-local,
-not employee identity; never infer a person from meeting text or requester.
-DATA requires the current activated binding and each field's effective grant.
+not Consumer keys or public fixture pins. Signed organization/user IDs establish
+stable ownership; required signed `user_email` is verified work-email attribution
+at issuance, never app/body input or a key derived from email. Email changes must
+not break same-user ownership or rewrite first-accepted event/audio attribution.
+Speaker IDs/labels are recording-local, not employee identity. Updated Business
+settings/pre-capture disclosure and `X-Aurora-Webhook-Attribution:1` are required
+before policy/grants; Operations CHECK requires `attribution_version:1`.
+Consumer CHECK/binding remain unchanged. DATA requires the current activated
+binding and each field's effective grant. Older rows stay null; no email backfill.
 Do not perform provider/Operations calls or activation without explicit authority.
 
 ## Optional Consumer routing

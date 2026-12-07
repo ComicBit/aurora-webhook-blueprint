@@ -17,7 +17,7 @@
       "post": {
         "operationId": "check",
         "summary": "Authenticated no-write receiver check",
-        "description": "Distinct CHECK proof only; DATA cannot authorize check and CHECK cannot authorize data. Consumer uses the same V4 HMAC verifier. No content/session/replay reservation writes. Response describes current configuration, not activation or permission to send. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "description": "Distinct CHECK proof only; DATA cannot authorize check and CHECK cannot authorize data. Consumer uses the same V4 HMAC verifier and unchanged five-field receipt. Operations response additionally requires attribution_version:1; missing/other markers cannot qualify the receiver. No person/email/content/session/replay reservation writes. Response describes current configuration, not activation or permission to send. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
         "security": [
           {
             "ConsumerId": [],
@@ -1963,7 +1963,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "Ed25519 JWT",
-        "description": "Operations only, <=8192-byte compact JWT, pinned issuer/audience/environment/org/receiver/kid and EdDSA signature; strict protected typ aurora-upload+jwt (local synthetic profile has aurora-upload-local+jwt). Strict distinct CHECK or DATA decoded claims reference the shared schema. Validity <=300 seconds; exact raw body digest, method, path and identities are bound. DATA requires server-resolved approved binding_sha256 and all six explicit feature booleans; feature grants/disclosure, current receiver opt-in, replay and owner state are enforced. No JWT/HMAC fallback. Audio uses artifact_id as event_id for every operation."
+        "description": "Operations only, <=8192-byte compact JWT, pinned issuer/audience/environment/org/receiver/kid and EdDSA signature; strict protected typ aurora-upload+jwt (local synthetic profile has aurora-upload-local+jwt). Strict distinct CHECK or DATA decoded claims reference the shared schema. Validity <=300 seconds; exact raw body digest, method, path and identities are bound. DATA requires canonical verified user_email from authenticated company identity, server-resolved approved binding_sha256 and all six explicit feature booleans. Work email is per-request attribution, not an ownership key or client input; receiver preserves first event/artifact attribution across retries and email changes. CHECK contains no user_email. Feature grants/disclosure, current receiver opt-in, replay and owner state are enforced. No JWT/HMAC fallback. Audio uses artifact_id as event_id for every operation."
       }
     },
     "parameters": {

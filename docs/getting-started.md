@@ -80,10 +80,12 @@ target/release/aurora-webhook --config config.local.json serve
 `doctor` checks local config/files/environment only. It may create a configured
 folder root, but makes no network, authentication or inference probe.
 
-Business uses pinned Operations proofs instead of Consumer credentials. Only
-verified signed organization/user IDs establish uploader attribution; speaker
-IDs and labels are recording-local, not employee identity. Business onboarding,
-qualification and activation require separate authority; see [V4](webhook-v4.md).
+Business uses pinned Operations proofs instead of Consumer credentials. Verified
+signed organization/user IDs establish stable ownership; the issuer-verified work
+email is separate first-admission attribution, never an app/body field or a
+speaker label. Updated app disclosure and attribution capability are required
+before Operations grants authority. Onboarding, qualification and activation
+require separate approval; see the [integration guide](webhook-v4.md).
 Never use public synthetic pins for real company data.
 
 ## 3. Check with fictional content
