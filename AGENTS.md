@@ -1,6 +1,6 @@
 # Repository navigation
 
-See [README.md](README.md) for the application and [GRAPHIFY.md](GRAPHIFY.md) for private local code navigation and safe index refresh. From this root after extraction, run `graphify query "receiver startup" --seed src_server_serve --graph graphify-out/graph.json`. Read the referenced source before editing.
+See [README.md](README.md) for the application and its documentation links. Read the relevant source before editing.
 
 ## Scoped publication
 

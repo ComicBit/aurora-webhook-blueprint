@@ -22,3 +22,9 @@
 *.sqlite3-wal
 *.bolt
 .DS_Store
+
+# Local code-navigation artifacts and Git hook tooling
+/graphify-out/
+/.graphify*
+/GRAPHIFY.md
+/.githooks/
