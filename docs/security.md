@@ -4,6 +4,15 @@ The [V4 packet guide](webhook-v4.md), [JSON Schema](../schema/webhook.schema.jso
 and [OpenAPI](../schema/openapi.json) describe the current interface. Source publication
 does not deploy, qualify or activate it.
 
+## Company content bypasses Aurora Business Hub
+
+For company webhook delivery, the app sends recording JSON, transcripts, speaker
+labels, notes and approved audio directly to the customer's configured webhook.
+**Aurora Business Hub neither receives nor stores that meeting content.**
+It checks accounts, company permissions and exact-request authorization.
+Account/authorization metadata and separately enabled company activity reporting
+still use the Hub; do not describe this as “Aurora receives no data.”
+
 ## Authentication is not consent or speaker identity
 
 Choose **one configured V4 authentication mode per inbox**, never fallback:
@@ -12,14 +21,14 @@ Choose **one configured V4 authentication mode per inbox**, never fallback:
   bearer; recommend both. The V4 signature binds method, canonical application
   route, exact raw-body hash, webhook ID and timestamp with 300-second freshness.
   Credential possession does not identify an employee.
-- **Business:** Aurora's Business backend, internally called Operations, checks
+- **Business:** Aurora Business Hub (the internal Operations mode) checks
   employee accounts and company membership and signs short-lived upload proofs.
   The app sends a proof in `Authorization: Bearer …` alongside the recording JSON;
   your receiver verifies it with pinned Ed25519 public keys. Proofs bind environment,
   organization, receiver, verified user, session/event, method/path/body digest,
   scopes and short-lived replay identity. DATA requires the currently activated
   approved binding. Verified signed `org_id`/`user_id` establish stable ownership;
-  required canonical `user_email` records the email attested by that backend after
+  required canonical `user_email` records the email attested by the Hub after
   identity/company-membership checks. Each first-admitted metadata event and audio
   artifact preserves that email independently of mutable profile data and retries.
   It is never a hash-derived key, body field or verified speaker identity.
@@ -48,7 +57,7 @@ An authenticated empty `POST /v4/check` writes no session, replay record or medi
 and creates no destination work. Business CHECK and DATA proofs are distinct
 and cannot substitute for each other. Qualification is not activation; changing
 the binding-relevant settings requires requalification and separate activation.
-Operations additionally requires its CHECK response's `attribution_version:1`
+The Hub additionally requires its CHECK response's `attribution_version:1`
 and an attribution-aware binding. Updated native policy/grant requests declare
 `X-Aurora-Webhook-Attribution:1` only with the email disclosure; older clients are
 refused before authority. Consumer CHECK, signing and binding remain unchanged.
@@ -70,7 +79,7 @@ bytes/targets/owners and stale/skipped revisions are not a reason to make up IDs
 Default `destinations: []` and `webhook_v4.consumer_destinations:false` create no
 latent jobs. Explicit Consumer routing uses owner-approved destinations for new
 metadata events only, carrying the exact individual request, never a silently
-assembled snapshot containing previously disclosed fields. Operations content
+assembled snapshot containing previously disclosed fields. Company content
 is never routable to Consumer destinations. Route changes do not authorize
 retained-history processing or silently redirect existing intents.
 

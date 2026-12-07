@@ -5,11 +5,24 @@ stores recordings locally; the default makes no model call and creates no
 destination jobs. Source support is not installation, device compatibility,
 Business qualification or activation.
 
+**Company meeting content goes directly from the app to your webhook—not to
+Aurora Business Hub.** The Hub handles company authentication and upload
+authorization, not transcript, notes or audio storage. Account, authorization
+and separately enabled activity metadata are distinct from that meeting content.
+
 ## 1. Build and review the configuration
 
 Requirements: an awake, trusted macOS/Linux host, Rust 1.98/Cargo and a native
 C compiler/linker for bundled SQLite. Python 3.9+ is needed only for the
 synthetic sender. Windows is not supported by this Unix implementation.
+
+**For a fresh V4 install, there is no historical-data migration to perform.**
+`plan` and `apply --approve` create the current SQLite inbox automatically.
+Do not run numbered SQL files or the legacy Go exporter manually. The files under
+`migrations/` currently participate in database initialization as well as upgrades;
+their numbers are internal storage revisions, not alternate webhook formats.
+The [JSON Schema](../schema/webhook.schema.json) is separate: it documents and
+validates the current request format and is still needed.
 
 ```sh
 git clone https://github.com/ComicBit/aurora-webhook-blueprint.git
@@ -88,8 +101,8 @@ folder root, but makes no network, authentication or inference probe.
 
 ### Company employee authentication
 
-Aurora's **Business backend** (internally called **Operations**) authenticates the
-employee and issues upload permissions. You run the receiver, not this backend.
+**Aurora Business Hub** (internally called **Operations**) authenticates the
+employee and issues upload permissions. You run the receiver, not the Hub.
 The employee signs into Aurora and the app obtains a short-lived signed proof
 automatically for each upload; do not paste a personal signing secret or the
 employee's login credentials into the company receiver.

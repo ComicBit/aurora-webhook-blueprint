@@ -2,10 +2,10 @@
 
 Aurora uses one recording format for personal and company integrations.
 Personal delivery uses private signing credentials; company delivery uses signed
-upload proofs from **Aurora's Business backend**, internally called **Operations**.
-That backend checks company accounts and permissions; it is hosted by Aurora,
-not a second service you install beside this receiver. `operations` remains the
-configuration value for company authentication. Neither mode falls back to the other.
+upload proofs from **Aurora Business Hub**, the Aurora-hosted company account and
+authorization service. Use this customer-facing name instead of “Business backend.”
+Internal configuration still calls this mode `operations`; you do not install the
+Hub beside the receiver. Neither mode falls back to the other.
 
 Use the **[JSON Schema](../schema/webhook.schema.json)** for request and receipt
 shapes, and the **[OpenAPI specification](../schema/openapi.json)** for routes,
@@ -15,6 +15,21 @@ and stateful revision rules that JSON Schema cannot express.
 Start from [current source](getting-started.md). Receiver setup, a compatible app
 installation, authenticated company qualification and activation are separate;
 publishing this source does not complete any live rollout.
+
+## Company meeting content does not go to the Hub
+
+**The Aurora app sends recording JSON and approved audio directly to the
+customer's configured webhook. Aurora Business Hub does not receive or store
+those meetings, transcripts, speaker labels, titles, summaries, action items or
+audio files through this integration.** The Hub authorizes the transfer; it does
+not relay the content to the receiver.
+
+The Hub receives account/company information and authorization metadata such as
+session/event IDs, destination, operation, permissions and request hashes.
+Separately enabled business activity reporting is distinct metadata, not meeting
+content. This notice does not claim that authentication or activity metadata
+stays off Aurora's systems.
+
 
 ## See the payload first
 
@@ -184,17 +199,17 @@ shape, transcript speaker or company invitation requester.
 
 ### Company delivery, step by step
 
-Three systems are involved: **the employee's Aurora app**, **Aurora's Business
-backend** and **your receiver with its local SQLite database**. The employee signs
-into Aurora; your receiver does not have its own employee sign-in or signup.
+Three systems are involved: **the employee's Aurora app**, **Aurora Business Hub**
+and **your receiver with its local SQLite database**. The employee signs into
+Aurora; your receiver does not have its own employee sign-in or signup.
 
 1. **The app requests upload authorization from Aurora.** It calls
-   `POST /api/business/v1/native/uploads` on Aurora's Business backend with the
+   `POST /api/business/v1/native/uploads` on Aurora Business Hub with the
    destination, session/event IDs, HTTP method/path and SHA-256 of the request
    bytes. It authenticates its signed-in account and proves its enrolled device.
    This call sends no transcript, notes or audio and supplies no employee email
    or user ID to trust.
-2. **Aurora authorizes that exact request.** The backend checks the authenticated
+2. **Aurora authorizes that exact request.** The Hub checks the authenticated
    account, active company membership/seat, device, company contract, approved
    receiver and sharing permissions. It takes the stable account ID and verified
    work email from that authenticated membership—not from the recording, a
@@ -202,7 +217,7 @@ into Aurora; your receiver does not have its own employee sign-in or signup.
    short-lived upload proof, valid for at most five minutes.
 3. **The app uploads directly to your receiver.** It puts that proof in the
    `Authorization` header and sends the exact recording JSON as the request body.
-   Aurora's backend authorizes this delivery; it does not forward the meeting
+   The Hub authorizes this delivery; it does not receive or forward the meeting
    content. Here is the transport layout, with non-executable placeholders:
 
    ```http
@@ -268,8 +283,8 @@ UUID; its receiver owner is not relabelled as a named user.
 
 ### Company proof details
 
-Company delivery uses pinned Ed25519 DATA proofs issued by Aurora's Business
-backend, with claims `v:2,contract_version:4`, environment-specific
+Company delivery uses pinned Ed25519 DATA proofs issued by Aurora Business Hub,
+with claims `v:2,contract_version:4`, environment-specific
 `typ`/issuer/audience, exact org/receiver/user/session/event, method/path/body hash,
 all six effective `features`, activated `binding_sha256`, scopes, jti and time
 claims (maximum 300 seconds). Required `user_email` is the work email verified for
@@ -296,7 +311,7 @@ The six permission keys are `recording.transcript`, `recording.audio`, `notes.ti
 `notes.summary`, `notes.action_items`, `business.sales`. Every supplied/cleared field
 requires its own permission; speaker registry/count/languages/rename require transcript.
 Signed permissions must also fit receiver-owner local approval. A grant for an opaque
-hash alone is not blanket meeting-content authorization. Aurora's Business backend
+hash alone is not blanket meeting-content authorization. Aurora Business Hub
 computes permissions from active membership/device/app/contract and explicit
 disclosures, never client flags.
 
@@ -358,13 +373,13 @@ recordings. Changing a config file alone does not activate it.
 
 An authenticated **empty POST `/v4/check`** returns
 `{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}`.
-Operations adds required `attribution_version:1`; personal mode keeps the original
+The Hub adds required `attribution_version:1`; personal mode keeps the original
 five fields. CHECK contains no email/person and performs no session, replay, media
 or destination write. Its proof is a distinct sole-check shape without
 user/session/event/features/binding. It cannot authorize DATA, and DATA cannot
 authorize CHECK. An unauthenticated health check is not qualification.
 
-Operations qualification observes the exact deployment-controlled allowlisted
+Hub qualification observes the exact deployment-controlled allowlisted
 URL/environment/org/receiver, refuses redirects, and requires the attribution
 marker before storing the returned binding with the exact settings revision.
 Missing or unsupported markers fail closed. An owner-entered URL or app-reported
@@ -373,7 +388,7 @@ additionally requires reviewed settlement of previously queued deliveries.
 
 Updated Business apps declare `X-Aurora-Webhook-Version:4` on policy requests and
 `protocolVersion:4` in upload-grant bodies. Both requests must also carry
-`X-Aurora-Webhook-Attribution:1` to Aurora's Business backend.
+`X-Aurora-Webhook-Attribution:1` to Aurora Business Hub.
 Missing/unsupported attribution support returns `409 client_update_required`
 before granting authority or consuming an upload device proof. The hint supplies
 no identity or permission. The existing settings and pre-capture disclosure must
@@ -383,9 +398,9 @@ stay frozen to their original binding; never retarget them to bypass an update.
 
 The binding digest is domain-separated SHA256 over deterministic nonsecret approved
 features/retention/limits and pinned trust/receiver identity, not credentials,
-paths or timestamps. Operations adds top-level `attribution_version:1` to its
+paths or timestamps. Company mode adds top-level `attribution_version:1` to its
 recursively sorted binding JSON; personal mode's binding is unchanged.
-Operations resolves the digest from the activation record; every DATA proof must
+The Hub resolves the digest from the activation record; every DATA proof must
 match the receiver's current approved binding before any data receipt. Changing
 URL, identity, features, contract or trust/settings requires requalification and
 separate reactivation. Source publication alone does neither.

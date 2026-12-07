@@ -51,7 +51,7 @@ Use Rust 1.98/Cargo and the actual `config.example.json`. It disables old intake
 selects V4 Consumer with transcript/title/summary/action items permitted and
 audio/sales disabled, and defaults to `destinations: []`.
 Every supplied or cleared field needs its own permission; select only needed
-fields. One authentication mode per inbox, never Consumer/Operations fallback.
+fields. One authentication mode per inbox, never personal/company fallback.
 
 Consumer requires the app's signing key; recommend a distinct bearer too.
 V4 signing binds method, canonical route, raw-body hash and timestamp freshness,
@@ -80,8 +80,9 @@ The database-approved snapshot is canonical; editing the file is not activation.
 root, and performs no network/authentication/model probe. No approval to repair
 provider setup, use personal profiles or weaken safety follows from failure.
 
-Explain company authentication in customer terms: **Aurora's Business backend**
-(internally Operations) is Aurora-hosted, not another service to install.
+Use **Aurora Business Hub** as the customer-facing name for the Aurora-hosted
+authorization service, not “Business backend.” Internal Operations/config names
+stay unchanged; the Hub is not another service to install.
 The employee signs into Aurora. The app requests authorization for the exact
 operation/IDs/body hash without meeting content or caller-supplied identity,
 then sends the returned signed proof in the same request's `Authorization` header
@@ -92,17 +93,25 @@ or automatic employee-directory table. Link the
 [end-to-end authentication flow](../../docs/webhook-v4.md#company-delivery-step-by-step).
 Never treat a decoded-but-unverified JWT as identity or log/persist its bearer.
 
-Business uses pinned Aurora-backend proofs and separate qualification/activation,
+Disclose the data path clearly: company meeting JSON, transcripts, notes and
+approved audio go directly from the app to the customer's webhook. Aurora Business
+Hub does not receive or store that meeting content. Account/authorization metadata
+and separately enabled activity reporting still use the Hub; do not promise
+“Aurora receives no data.” A fresh V4 inbox needs no historical-data import;
+`apply --approve` initializes it. Do not manually run SQL migrations or the old
+Go exporter for a new installation.
+
+Business uses pinned Hub-issued proofs and separate qualification/activation,
 not Consumer keys or public fixture keys. Signed organization/user IDs establish
 stable ownership; required signed `user_email` is verified work-email attribution
 at issuance, never app/body input or a key derived from email. Email changes must
 not break same-user ownership or rewrite first-accepted event/audio attribution.
 Speaker IDs/labels are recording-local, not employee identity. Updated Business
 settings/pre-capture disclosure and `X-Aurora-Webhook-Attribution:1` are required
-before policy/grants; Operations CHECK requires `attribution_version:1`.
+before policy/grants; company CHECK requires `attribution_version:1`.
 Consumer CHECK/binding remain unchanged. DATA requires the current activated
 binding and each field's effective grant. Older rows stay null; no email backfill.
-Do not perform provider/Operations calls or activation without explicit authority.
+Do not perform provider/Hub calls or activation without explicit authority.
 
 ## Optional Consumer routing
 

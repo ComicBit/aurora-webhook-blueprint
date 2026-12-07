@@ -14,6 +14,19 @@ them to files, or send them to a workflow you explicitly approve.
 authentication and the content you permit are different. The current protocol is
 Webhook V4. Start from the current source, not an older release binary.
 
+## Meeting content goes to your webhook, not Aurora Business Hub
+
+For company webhook delivery, the Aurora app sends recording JSON—including
+transcripts, speaker labels, titles, summaries and action items—and any approved
+audio **directly to the customer's configured webhook**. **Aurora Business Hub
+does not receive or store that meeting content.** It authorizes the transfer;
+it is not a meeting-content relay or storage destination.
+
+The Hub does handle account/company information and authorization metadata such
+as request IDs, permissions and hashes. Separately enabled company activity
+reporting is metadata too, not the transcript or audio. “No meeting content”
+does not mean “no account or activity data.”
+
 [Set up the receiver](docs/getting-started.md) ·
 [Payload & API guide](docs/webhook-v4.md) ·
 [JSON Schema](schema/webhook.schema.json) ·
@@ -89,7 +102,7 @@ action-item changes, speaker renames, transcript replacement and resumable audio
 1. **Run a private receiver.** Build the source and initialize the example config.
    It starts with no folder, agent or provider destinations enabled.
 2. **Choose authentication.** Personal use verifies Aurora's signing secret;
-   company use verifies signed upload proofs from Aurora's Business backend.
+   company use verifies signed upload proofs from Aurora Business Hub.
 3. **Check with fictional data.** Verify an authenticated, no-write connection
    check, then one synthetic recording before allowing real content.
 4. **Connect through private HTTPS.** Use your trusted VPN or approved Tailscale
@@ -106,14 +119,15 @@ Publishing this source does not install an app or enable a live connection.
 
 ## How company authentication identifies the sender
 
-**Aurora's Business backend** is the Aurora-hosted service that checks employee
-accounts, company membership and upload permissions. Its internal name is
-**Operations**; `auth_mode:"operations"` means your receiver trusts proofs signed
-by that backend. It is **not another service you need to install**.
+**Aurora Business Hub** is the Aurora-hosted service that checks employee
+accounts, company membership and upload permissions. This is the customer-facing
+name for the authorization backend. Its internal configuration name remains
+**Operations**: `auth_mode:"operations"` means your receiver trusts proofs signed
+by the Hub. It is **not another service you need to install**.
 
 The employee signs into the Aurora app, **not your receiver**. For each upload:
 
-1. **The app asks Aurora's Business backend for permission.** It sends the
+1. **The app asks Aurora Business Hub for permission.** It sends the
    recording/event IDs, destination, operation and SHA-256 of the exact request
    bytes—not the transcript, notes or audio.
 2. **Aurora checks the signed-in account and company membership.** If the

@@ -4,7 +4,7 @@
   "info": {
     "title": "Aurora current webhook API",
     "version": "4",
-    "description": "The sole current public webhook structure. JSON bodies, headers, receipts and decoded proof shapes reference webhook.schema.json; no alternate public schema versions. Source publication does not deploy, qualify or activate an inbox. Authentication mode is fixed per inbox: Consumer HMAC (independently configured optional bearer) OR Operations pinned Ed25519 proof. Security alternatives below describe configuration choices, NEVER verifier fallback or client-selected modes. All routes require exact canonical paths: no query/fragment/percent encoding/duplicate slash/trailing slash/dot components. The signed route begins /v4 after an explicitly configured ingress prefix is stripped once. Do not infer prefixes from forwarded headers. Every request rejects duplicate header fields and any Content-Encoding. Empty operations require absent Content-Type; other requests require their declared media type, case-insensitive with ordinary parameters allowed. All raw bodies are <=1048576 bytes, body timeout 15 seconds. Admission/storage limits, feature permissions and all stateful validation remain authoritative in the receiver. No recording DELETE, payload GET or audio download route exists. All content is synthetic in linked examples."
+    "description": "The sole current public webhook structure. Company meeting JSON/transcripts/notes and approved audio travel directly from the app to the customer's receiver; Aurora Business Hub does not receive or store that content. The Hub handles company identity, authorization and request metadata. JSON bodies, headers, receipts and decoded proof shapes reference webhook.schema.json; no alternate public schema versions. Source publication does not deploy, qualify or activate an inbox. Authentication mode is fixed per inbox: Consumer HMAC (independently configured optional bearer) OR Aurora Business Hub pinned Ed25519 proof (internal Operations mode). Security alternatives below describe configuration choices, NEVER verifier fallback or client-selected modes. All routes require exact canonical paths: no query/fragment/percent encoding/duplicate slash/trailing slash/dot components. The signed route begins /v4 after an explicitly configured ingress prefix is stripped once. Do not infer prefixes from forwarded headers. Every request rejects duplicate header fields and any Content-Encoding. Empty operations require absent Content-Type; other requests require their declared media type, case-insensitive with ordinary parameters allowed. All raw bodies are <=1048576 bytes, body timeout 15 seconds. Admission/storage limits, feature permissions and all stateful validation remain authoritative in the receiver. No recording DELETE, payload GET or audio download route exists. All content is synthetic in linked examples."
   },
   "servers": [
     {
@@ -17,7 +17,7 @@
       "post": {
         "operationId": "check",
         "summary": "Authenticated no-write receiver check",
-        "description": "Distinct CHECK proof only; DATA cannot authorize check and CHECK cannot authorize data. Consumer uses the same V4 HMAC verifier and unchanged five-field receipt. Operations response additionally requires attribution_version:1; missing/other markers cannot qualify the receiver. No person/email/content/session/replay reservation writes. Response describes current configuration, not activation or permission to send. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "description": "Distinct CHECK proof only; DATA cannot authorize check and CHECK cannot authorize data. Consumer uses the same V4 HMAC verifier and unchanged five-field receipt. Company response additionally requires attribution_version:1 for Aurora Business Hub qualification; missing/other markers cannot qualify the receiver. No person/email/content/session/replay reservation writes. Response describes current configuration, not activation or permission to send. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
         "security": [
           {
             "ConsumerId": [],
@@ -1241,7 +1241,7 @@
       "patch": {
         "operationId": "patchSale",
         "summary": "Update or explicitly remove a business sale",
-        "description": "Operations only with business.sales permission and receiver opt-in; Consumer rejects this feature. Scalars are omitted to retain, paired nulls clear amount/currency, triple null removes the sale. Resulting retained sale must remain valid; no implicit defaults or clearing.",
+        "description": "Company delivery only with business.sales permission and receiver opt-in; Consumer rejects this feature. Scalars are omitted to retain, paired nulls clear amount/currency, triple null removes the sale. Resulting retained sale must remain valid; no implicit defaults or clearing.",
         "security": [
           {
             "ConsumerId": [],
@@ -1405,7 +1405,7 @@
       "post": {
         "operationId": "initializeAudio",
         "summary": "Initialize immutable audio artifact",
-        "description": "Operations only with recording.audio permission and explicit receiver opt-in; Consumer audio is disabled. May precede initial metadata. Auth event identity equals artifact_id. Descriptor is immutable; exact descriptor retry is idempotent and never restarts expired upload.",
+        "description": "Company delivery only with recording.audio permission and explicit receiver opt-in; Consumer audio is disabled. May precede initial metadata. Auth event identity equals artifact_id. Descriptor is immutable; exact descriptor retry is idempotent and never restarts expired upload.",
         "security": [
           {
             "ConsumerId": [],
@@ -1557,7 +1557,7 @@
       "get": {
         "operationId": "audioStatus",
         "summary": "Read durable contiguous audio upload status",
-        "description": "Operations audio only. Proof event_id must equal the stored artifact_id before any descriptor/offset disclosure. Returns no audio content. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "description": "Company audio only. Proof event_id must equal the stored artifact_id before any descriptor/offset disclosure. Returns no audio content. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
         "security": [
           {
             "ConsumerId": [],
@@ -1677,7 +1677,7 @@
       "put": {
         "operationId": "uploadAudioChunk",
         "summary": "Upload next contiguous immutable audio chunk",
-        "description": "Operations audio only. Fixed 1048576-byte chunks except the exact final remainder. Exact canonical Content-Range and raw chunk SHA256 required. Proof binds method/path/raw digest and stored artifact_id. Ahead-of-offset index conflicts; exact previously committed bytes succeed after byte comparison. Chunk headers are forbidden on all other routes.",
+        "description": "Company audio only. Fixed 1048576-byte chunks except the exact final remainder. Exact canonical Content-Range and raw chunk SHA256 required. Proof binds method/path/raw digest and stored artifact_id. Ahead-of-offset index conflicts; exact previously committed bytes succeed after byte comparison. Chunk headers are forbidden on all other routes.",
         "security": [
           {
             "ConsumerId": [],
@@ -1817,7 +1817,7 @@
       "post": {
         "operationId": "completeAudio",
         "summary": "Verify and durably publish complete audio",
-        "description": "Operations audio only. Succeeds only after exact declared length, complete SHA256 verification and durable publication; idempotent after completion. No metadata revision changes. Incomplete upload is 409, hash mismatch 422, expired upload 410; expiry is terminal. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "description": "Company audio only. Succeeds only after exact declared length, complete SHA256 verification and durable publication; idempotent after completion. No metadata revision changes. Incomplete upload is 409, hash mismatch 422, expired upload 410; expiry is terminal. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
         "security": [
           {
             "ConsumerId": [],
@@ -1963,7 +1963,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "Ed25519 JWT",
-        "description": "Operations only, <=8192-byte compact JWT, pinned issuer/audience/environment/org/receiver/kid and EdDSA signature; strict protected typ aurora-upload+jwt (local synthetic profile has aurora-upload-local+jwt). Strict distinct CHECK or DATA decoded claims reference the shared schema. Validity <=300 seconds; exact raw body digest, method, path and identities are bound. DATA requires canonical verified user_email from authenticated company identity, server-resolved approved binding_sha256 and all six explicit feature booleans. Work email is per-request attribution, not an ownership key or client input; receiver preserves first event/artifact attribution across retries and email changes. CHECK contains no user_email. Feature grants/disclosure, current receiver opt-in, replay and owner state are enforced. No JWT/HMAC fallback. Audio uses artifact_id as event_id for every operation."
+        "description": "Aurora Business Hub company proof (internal Operations name), <=8192-byte compact JWT, pinned issuer/audience/environment/org/receiver/kid and EdDSA signature; strict protected typ aurora-upload+jwt (local synthetic profile has aurora-upload-local+jwt). Strict distinct CHECK or DATA decoded claims reference the shared schema. Validity <=300 seconds; exact raw body digest, method, path and identities are bound. DATA requires canonical verified user_email from authenticated company identity, server-resolved approved binding_sha256 and all six explicit feature booleans. Work email is per-request attribution, not an ownership key or client input; receiver preserves first event/artifact attribution across retries and email changes. CHECK contains no user_email. Feature grants/disclosure, current receiver opt-in, replay and owner state are enforced. No JWT/HMAC fallback. Audio uses artifact_id as event_id for every operation."
       }
     },
     "parameters": {

@@ -36,15 +36,21 @@ Protect clipboard/editor backups, encrypted storage, backups and same-user acces
 serve/doctor load the config-adjacent .env (or required --env-file PATH); process
 values win and restart reloads. Other commands/the Python sender do not load it.
 
-Company authentication trusts Aurora's Business backend (internally Operations),
+Use the customer-facing name Aurora Business Hub for the company authorization
+service (internally Operations), not “Aurora Business backend.” It is Aurora-hosted,
 not a service the receiver owner installs. Explain the flow before setup:
-the employee signs into Aurora; the app asks that backend to authorize an exact
+the employee signs into Aurora; the app asks the Hub to authorize an exact
 request using its method/path/IDs/body hash, without meeting content or caller-
 supplied identity; then sends the returned signed proof in Authorization alongside
 the recording JSON directly to the receiver. The receiver verifies with approved
 Aurora public keys before committing the request and its signed company/user/email
 together. There is no receiver employee signup or separate user-insertion call.
 Use docs/webhook-v4.md#company-delivery-step-by-step for the full storage mapping.
+Make the content boundary explicit: company recording JSON, transcripts, notes and
+approved audio go directly app-to-customer-webhook. Aurora Business Hub does not
+receive or store that meeting content. It does receive account/authorization
+metadata; separately enabled activity reporting is not transcript/audio content.
+Never turn that into an inaccurate promise that Aurora receives no metadata.
 
 Company mode requires separately authorized public keys, qualification and
 activation. Signed org/user IDs are stable ownership; issuer-verified user_email
@@ -53,7 +59,7 @@ key. Preserve historical event/audio email across retries and address changes.
 Updated Business disclosure and attribution capability must precede grants;
 Consumer identity remains unchanged. Speaker IDs/labels are not verified people.
 Never use public synthetic keys, log/persist upload bearers or make unauthorized
-Aurora backend/provider calls.
+Aurora Business Hub/provider calls.
 
 Optional Consumer routing requires webhook_v4.consumer_destinations:true and
 approved destinations. Each new metadata event routes its individual exact request,

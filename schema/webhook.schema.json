@@ -3,7 +3,7 @@
   "$id": "https://aurora.local.invalid/schema/webhook.schema.json",
   "title": "Aurora current webhook contract (V4)",
   "$comment": "Source authority: src/webhook_v4/wire.rs, src/webhook_v4/http.rs, src/webhook_v4/auth.rs and src/enterprise_store/v4.rs. This is the sole public current wire schema; internal drain formats are not public alternatives.",
-  "description": "Validate an initial recording at the root, or select the named $defs for other requests, receipts and decoded authentication claims. Enable date-time format assertions and use exact decimal numbers. JSON Schema describes JSON values, not raw request bytes: it cannot detect duplicate keys, signed/negative-zero or integer-vs-fraction/exponent lexemes, bound number exponent magnitude, verify signatures/digests, compare fields or array ordering/ID uniqueness, enforce byte-size/media/header multiplicity rules, or enforce stateful revisions, permissions, replay, retention and immutable audio. Receiver validation remains authoritative; schema success is not delivery/authentication/activation success.",
+  "description": "Company meeting JSON and approved audio go directly from the app to the customer's receiver, not to Aurora Business Hub. The Hub is the Aurora-hosted account/authorization service (internal Operations mode); it handles identity and request metadata, not meeting-content storage. Validate an initial recording at the root, or select the named $defs for other requests, receipts and decoded authentication claims. Enable date-time format assertions and use exact decimal numbers. JSON Schema describes JSON values, not raw request bytes: it cannot detect duplicate keys, signed/negative-zero or integer-vs-fraction/exponent lexemes, bound number exponent magnitude, verify signatures/digests, compare fields or array ordering/ID uniqueness, enforce byte-size/media/header multiplicity rules, or enforce stateful revisions, permissions, replay, retention and immutable audio. Receiver validation remains authoritative; schema success is not delivery/authentication/activation success.",
   "x-validation-limitations": [
     "Raw decimal lexemes: no binary-float round trip; millisecond grid and 9007199254740991-millisecond limit are mathematical constraints here, with lexical restrictions enforced by the receiver.",
     "Duplicate JSON object keys and integer token syntax are not represented in the JSON Schema data model.",
@@ -21,7 +21,7 @@
       "description": "Configured organization, receiver or key ID shape; actual values must match pinned configuration."
     },
     "OperationsTrust": {
-      "description": "Partial decoded-claim constraint: issuer/audience must be one configured source-supported trust profile pair, never a caller-selected trust anchor.",
+      "description": "Aurora Business Hub issuer trust (internal Operations name). Partial decoded-claim constraint: issuer/audience must be one configured source-supported trust profile pair, never a caller-selected trust anchor.",
       "anyOf": [
         {
           "properties": {
@@ -48,7 +48,7 @@
       "minLength": 1,
       "maxLength": 254,
       "pattern": "^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?![\\s\\S])",
-      "description": "Work email attested by Operations after existing identity and company-membership checks. Issuer ingestion trims/lowercases; receiver rejects noncanonical values without repairing them. ASCII only; no alias, plus-tag or Unicode folding. Attribution at proof issuance, never a stable identity key or a field accepted in recording JSON."
+      "description": "Work email attested by Aurora Business Hub after existing identity and company-membership checks. Issuer ingestion trims/lowercases; receiver rejects noncanonical values without repairing them. ASCII only; no alias, plus-tag or Unicode folding. Attribution at proof issuance, never a stable identity key or a field accepted in recording JSON."
     },
     "Uuid": {
       "type": "string",
@@ -776,7 +776,7 @@
         "media_type"
       ],
       "additionalProperties": false,
-      "description": "One immutable artifact per session. Does not use metadata event_id/revision. Exact descriptor retries are idempotent. Operations audio permission and receiver opt-in are required; Consumer audio is disabled."
+      "description": "One immutable artifact per session. Does not use metadata event_id/revision. Hub-issued audio permission and receiver opt-in are required; Consumer audio is disabled."
     },
     "AudioChunk": {
       "type": "string",
@@ -949,7 +949,7 @@
           "else": {"not": {"required": ["attribution_version"]}}
         }
       ],
-      "description": "Authenticated no-write check. Operations requires attribution_version:1 to qualify signed work-email attribution. Consumer retains its five-field receipt without this marker. No person/email, replay reservation or content writes."
+      "description": "Authenticated no-write check. Aurora Business Hub requires attribution_version:1 to qualify signed work-email attribution. Consumer retains its five-field receipt without this marker. No person/email, replay reservation or content writes."
     },
     "Error": {
       "type": "object",
@@ -1194,7 +1194,7 @@
       "type": "string",
       "maxLength": 8199,
       "pattern": "^[Bb][Ee][Aa][Rr][Ee][Rr] [A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{85}[AQgw](?![\\s\\S])",
-      "description": "Bearer compact unpadded base64url Ed25519 JWT, token <=8192 bytes. Signature verification, strict decoded protected header/claims, pinned trust and request/state bindings are required; this lexical shape alone grants no authority."
+      "description": "Aurora Business Hub proof: bearer compact unpadded base64url Ed25519 JWT, token <=8192 bytes. Signature verification, strict decoded protected header/claims, pinned trust and request/state bindings are required; this lexical shape alone grants no authority."
     },
     "OperationsProtectedHeader": {
       "type": "object",
