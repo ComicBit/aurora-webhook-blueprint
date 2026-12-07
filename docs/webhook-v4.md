@@ -1,8 +1,11 @@
 # Recording payload and API
 
 Aurora uses one recording format for personal and company integrations.
-Personal delivery uses private signing credentials; company delivery uses pinned
-Operations proofs and per-field permissions. Neither mode falls back to the other.
+Personal delivery uses private signing credentials; company delivery uses signed
+upload proofs from **Aurora's Business backend**, internally called **Operations**.
+That backend checks company accounts and permissions; it is hosted by Aurora,
+not a second service you install beside this receiver. `operations` remains the
+configuration value for company authentication. Neither mode falls back to the other.
 
 Use the **[JSON Schema](../schema/webhook.schema.json)** for request and receipt
 shapes, and the **[OpenAPI specification](../schema/openapi.json)** for routes,
@@ -176,8 +179,74 @@ explicit owner erasure decision; partial expiry is not authority to recycle them
 ## Authentication and the database user
 
 Configure **one** authentication mode per inbox. The receiver never tries a
-personal HMAC after a failed Operations proof or infers authority from a bearer
+personal HMAC after a failed company proof or infers authority from a bearer
 shape, transcript speaker or company invitation requester.
+
+### Company delivery, step by step
+
+Three systems are involved: **the employee's Aurora app**, **Aurora's Business
+backend** and **your receiver with its local SQLite database**. The employee signs
+into Aurora; your receiver does not have its own employee sign-in or signup.
+
+1. **The app requests upload authorization from Aurora.** It calls
+   `POST /api/business/v1/native/uploads` on Aurora's Business backend with the
+   destination, session/event IDs, HTTP method/path and SHA-256 of the request
+   bytes. It authenticates its signed-in account and proves its enrolled device.
+   This call sends no transcript, notes or audio and supplies no employee email
+   or user ID to trust.
+2. **Aurora authorizes that exact request.** The backend checks the authenticated
+   account, active company membership/seat, device, company contract, approved
+   receiver and sharing permissions. It takes the stable account ID and verified
+   work email from that authenticated membership—not from the recording, a
+   speaker label or the company invitation requester. It returns a signed,
+   short-lived upload proof, valid for at most five minutes.
+3. **The app uploads directly to your receiver.** It puts that proof in the
+   `Authorization` header and sends the exact recording JSON as the request body.
+   Aurora's backend authorizes this delivery; it does not forward the meeting
+   content. Here is the transport layout, with non-executable placeholders:
+
+   ```http
+   POST /v4/sessions
+   Authorization: Bearer <signed upload proof returned by Aurora>
+   Content-Type: application/json
+
+   <exact bytes of the recording JSON>
+   ```
+
+4. **Your receiver verifies before accepting.** The configured Aurora public keys
+   verify the proof's signature. The receiver checks its issuer/environment,
+   expiry, company, receiver, session/event, HTTP method/path, exact body hash and
+   approved permissions/binding. Reading a JWT without verifying its signature
+   is not authentication. Missing or invalid authorization cannot create a
+   recording/event entry.
+5. **The receiver writes identity and content together.** It commits the original
+   request, digest, verified owner, first-admitted email and success receipt in
+   one SQLite transaction. There is no separate user-insertion endpoint or
+   employee-directory table to populate. A successful new metadata request
+   returns201 only after that durable acceptance.
+
+The identity attached to an event comes from the **verified proof**, not its JSON:
+
+| Signed proof field | Meaning | Stored with each metadata event |
+| --- | --- | --- |
+| `org_id` | The authenticated employee's company | `webhook_v4_events.owner` → `org_id` |
+| `user_id` | The employee's stable Aurora account UUID | `webhook_v4_events.owner` → `user_id` |
+| `user_email` | Their verified work email at first acceptance | `webhook_v4_events.user_email` |
+| `receiver_id` | The authorized company receiver | `webhook_v4_events.owner` → `receiver_id` |
+
+`webhook_v4_sessions.owner` binds the recording to the same company/user/receiver;
+another authenticated user cannot take over that session. The receiver does not
+reconstruct identity from an email domain or call an employee directory during
+upload. Its public verification keys are not secrets and cannot mint proofs;
+Aurora keeps the signing private key. The employee's sign-in credentials and the
+upload bearer must never be copied into recording JSON, database exports or logs.
+
+For concrete fictional values and a read-only query, see the
+[database attribution example](#read-only-database-attribution-example). No wrapper
+or second recording format is required: identity travels in the HTTP header,
+content in the body, and both are associated in the database after verification.
+
+### Personal delivery: shared signing credentials
 
 Personal delivery uses the app's signing key and optional independently configured
 bearer. Headers carry a `v4,<base64-signature>` entry. HMAC-SHA256 covers this exact
@@ -197,12 +266,15 @@ integer seconds with 300-second freshness. Other signature preimages are not
 accepted. A personal credential proves credential possession, not an employee
 UUID; its receiver owner is not relabelled as a named user.
 
-Business uses pinned Ed25519 Operations DATA claims `v:2,contract_version:4`,
-existing environment-specific `typ`/issuer/audience, exact org/receiver/user/session/event,
-method/path/body hash, all six effective `features`, activated `binding_sha256`,
-scopes, jti and time claims (maximum 300 seconds). Required `user_email` is the
-work email Operations verified for that authenticated employee and company
-membership when issuing the proof. Neither the app's grant request nor the meeting
+### Company proof details
+
+Company delivery uses pinned Ed25519 DATA proofs issued by Aurora's Business
+backend, with claims `v:2,contract_version:4`, environment-specific
+`typ`/issuer/audience, exact org/receiver/user/session/event, method/path/body hash,
+all six effective `features`, activated `binding_sha256`, scopes, jti and time
+claims (maximum 300 seconds). Required `user_email` is the work email verified for
+that authenticated employee and company membership when issuing the proof.
+Neither the app's grant request nor the meeting
 JSON supplies it. The receiver rejects missing, non-string or noncanonical email;
 it never trusts a caller label, decodes a speaker name into identity or performs an
 online user lookup.
@@ -224,8 +296,9 @@ The six permission keys are `recording.transcript`, `recording.audio`, `notes.ti
 `notes.summary`, `notes.action_items`, `business.sales`. Every supplied/cleared field
 requires its own permission; speaker registry/count/languages/rename require transcript.
 Signed permissions must also fit receiver-owner local approval. A grant for an opaque
-hash alone is not blanket meeting-content authorization. Operations computes permissions
-from active membership/device/app/contract and explicit disclosures, never client flags.
+hash alone is not blanket meeting-content authorization. Aurora's Business backend
+computes permissions from active membership/device/app/contract and explicit
+disclosures, never client flags.
 
 Native grant requests contain only
 `{protocolVersion:4,receiverId,sessionId,eventId,method,path,bodySha256}`.
@@ -265,7 +338,7 @@ configuration (the six choices are explicit, not inferred):
 
 Personal use needs its own inbox. For company use, select `auth_mode:"operations"`
 and obtain the exact organization/receiver and environment-specific public
-verification pins from your Operations administrator through an authenticated
+verification keys from your Aurora company-integration administrator through an authenticated
 channel. Independently compare each decoded raw Ed25519 key's SHA-256 fingerprint.
 Keep issuer private keys and identity-provider tokens off the receiver.
 
@@ -298,8 +371,9 @@ Missing or unsupported markers fail closed. An owner-entered URL or app-reported
 success is not qualification. **Qualification is not activation.** Activation
 additionally requires reviewed settlement of previously queued deliveries.
 
-Updated Business apps must send both `X-Aurora-Webhook-Version:4` and
-`X-Aurora-Webhook-Attribution:1` on policy and upload-grant requests to Operations.
+Updated Business apps declare `X-Aurora-Webhook-Version:4` on policy requests and
+`protocolVersion:4` in upload-grant bodies. Both requests must also carry
+`X-Aurora-Webhook-Attribution:1` to Aurora's Business backend.
 Missing/unsupported attribution support returns `409 client_update_required`
 before granting authority or consuming an upload device proof. The hint supplies
 no identity or permission. The existing settings and pre-capture disclosure must

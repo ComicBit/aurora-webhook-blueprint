@@ -80,8 +80,20 @@ The database-approved snapshot is canonical; editing the file is not activation.
 root, and performs no network/authentication/model probe. No approval to repair
 provider setup, use personal profiles or weaken safety follows from failure.
 
-Business uses pinned Operations proofs and separate qualification/activation,
-not Consumer keys or public fixture pins. Signed organization/user IDs establish
+Explain company authentication in customer terms: **Aurora's Business backend**
+(internally Operations) is Aurora-hosted, not another service to install.
+The employee signs into Aurora. The app requests authorization for the exact
+operation/IDs/body hash without meeting content or caller-supplied identity,
+then sends the returned signed proof in the same request's `Authorization` header
+as the recording JSON directly to this receiver. The receiver verifies it using
+approved public keys before atomically storing the original request and verified
+identity. There is no receiver employee login/signup, separate user-insertion call
+or automatic employee-directory table. Link the
+[end-to-end authentication flow](../../docs/webhook-v4.md#company-delivery-step-by-step).
+Never treat a decoded-but-unverified JWT as identity or log/persist its bearer.
+
+Business uses pinned Aurora-backend proofs and separate qualification/activation,
+not Consumer keys or public fixture keys. Signed organization/user IDs establish
 stable ownership; required signed `user_email` is verified work-email attribution
 at issuance, never app/body input or a key derived from email. Email changes must
 not break same-user ownership or rewrite first-accepted event/audio attribution.
@@ -96,7 +108,7 @@ Do not perform provider/Operations calls or activation without explicit authorit
 
 Keep `webhook_v4.consumer_destinations:false` unless routing is wanted.
 Explicit true reuses approved top-level destinations for **new Consumer
-metadata events only**. Business/Operations content is never routable there.
+metadata events only**. Company content is never routable there.
 Exact retries create no jobs; route changes do not process retained history.
 Outputs carry the exact individual request plus separate verified context,
 not an accumulated signed snapshot; edits can contain only changed fields.

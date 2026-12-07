@@ -44,7 +44,7 @@ rejection, per-field permission rejection, durable receipt, exact retries,
 changed-byte/revision conflicts, restart behavior, no-work CHECK, configured
 Consumer output, retention/deletion and review of ambiguous delivery. Verify
 Business signed organization/user attribution separately from speaker labels;
-Operations content must never enter Consumer destinations.
+Company content must never enter Consumer destinations.
 
 Actual device/private VPN/TLS paths, effective grants, host wake/reboot behavior,
 provider credentials/tools/retention, audio resume, capacity, backup restoration

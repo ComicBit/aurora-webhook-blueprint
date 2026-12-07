@@ -12,11 +12,14 @@ Choose **one configured V4 authentication mode per inbox**, never fallback:
   bearer; recommend both. The V4 signature binds method, canonical application
   route, exact raw-body hash, webhook ID and timestamp with 300-second freshness.
   Credential possession does not identify an employee.
-- **Business:** pinned Ed25519 Operations proofs bound to environment,
+- **Business:** Aurora's Business backend, internally called Operations, checks
+  employee accounts and company membership and signs short-lived upload proofs.
+  The app sends a proof in `Authorization: Bearer …` alongside the recording JSON;
+  your receiver verifies it with pinned Ed25519 public keys. Proofs bind environment,
   organization, receiver, verified user, session/event, method/path/body digest,
   scopes and short-lived replay identity. DATA requires the currently activated
   approved binding. Verified signed `org_id`/`user_id` establish stable ownership;
-  required canonical `user_email` records the email attested by Operations after
+  required canonical `user_email` records the email attested by that backend after
   identity/company-membership checks. Each first-admitted metadata event and audio
   artifact preserves that email independently of mutable profile data and retries.
   It is never a hash-derived key, body field or verified speaker identity.
@@ -27,6 +30,12 @@ Choose **one configured V4 authentication mode per inbox**, never fallback:
 Speaker IDs are recording-local; neither IDs nor labels establish a verified
 person. Signatures establish authenticity/integrity, not truth, participant
 authorization, task ownership, deadlines or authority to act.
+
+Identity and the exact recording request are committed together after verification;
+there is no separate user-insertion call or receiver employee login. The receiver
+does not create employee accounts, accept the app's own user/email labels, or
+authenticate a user by decoding an unverified JWT. See the
+[end-to-end flow and storage mapping](webhook-v4.md#company-delivery-step-by-step).
 
 Every supplied **or cleared** field requires its own permission:
 `recording.transcript`, `recording.audio`, `notes.title`, `notes.summary`,

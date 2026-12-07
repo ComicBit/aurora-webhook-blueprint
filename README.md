@@ -89,7 +89,7 @@ action-item changes, speaker renames, transcript replacement and resumable audio
 1. **Run a private receiver.** Build the source and initialize the example config.
    It starts with no folder, agent or provider destinations enabled.
 2. **Choose authentication.** Personal use verifies Aurora's signing secret;
-   company use verifies Operations-issued proofs against pinned public keys.
+   company use verifies signed upload proofs from Aurora's Business backend.
 3. **Check with fictional data.** Verify an authenticated, no-write connection
    check, then one synthetic recording before allowing real content.
 4. **Connect through private HTTPS.** Use your trusted VPN or approved Tailscale
@@ -100,25 +100,45 @@ Prefer a coding agent? Copy the [setup prompt](prompts/connect-aurora.md); the
 [onboarding skill](skills/connect-aurora/SKILL.md) keeps the same safe defaults.
 
 For a company, agree on the exact organization, receiver, URL, public verification
-pins and field permissions with your Operations administrator. Receiver setup,
-authenticated qualification and activation are separate steps. Publishing this
-source does not install an app or enable a live connection.
+keys and field permissions with your Aurora company-integration administrator.
+Receiver setup, authenticated qualification and activation are separate steps.
+Publishing this source does not install an app or enable a live connection.
 
-## Which user is stored in the database?
+## How company authentication identifies the sender
 
-The meeting JSON does **not** contain the authenticated uploader.
+**Aurora's Business backend** is the Aurora-hosted service that checks employee
+accounts, company membership and upload permissions. Its internal name is
+**Operations**; `auth_mode:"operations"` means your receiver trusts proofs signed
+by that backend. It is **not another service you need to install**.
 
-For company delivery, Operations verifies the signed-in employee's work email and
-active company membership, then signs their stable account UUID, company ID and
-verified work email into a short-lived proof for this exact upload. The receiver
-stores those details **separately from the meeting body**. Each event keeps the
-email attested at its first admission; an email change does not create a new user
-or rewrite history. A transcript speaker, invitation requester or computer owner
-is not a substitute for the verified employee.
+The employee signs into the Aurora app, **not your receiver**. For each upload:
+
+1. **The app asks Aurora's Business backend for permission.** It sends the
+   recording/event IDs, destination, operation and SHA-256 of the exact request
+   bytes—not the transcript, notes or audio.
+2. **Aurora checks the signed-in account and company membership.** If the
+   account, enrolled device and company connection are authorized, it returns a
+   short-lived signed upload proof containing the verified company ID, stable
+   user ID and work email. These are not identity fields supplied by the app.
+3. **The app sends the recording directly to your receiver.** The same HTTPS
+   request carries the recording JSON in its body and the proof in its
+   `Authorization: Bearer …` header.
+4. **Your receiver verifies, then stores.** It checks Aurora's signature using
+   the configured public keys, expiry, destination, permissions and exact request
+   hash. Only an authorized request can create the recording/event entry. The
+   verified company, user ID and email are stored alongside that event, separately
+   from its original JSON.
+
+**There is no second “add this user” request and no employee account to create in
+the receiver.** The receiver stores the uploader's authenticated identity on the
+recording/event; it does not create an employee directory. Group a user's
+recordings by `(org_id, user_id)`, not by a speaker label or email-derived ID.
+Each event retains the email verified when first accepted; an address change does
+not create a different user or rewrite earlier events.
 
 Personal signing credentials prove possession of that credential, not an employee
-account. See the [database attribution example](docs/webhook-v4.md#read-only-database-attribution-example)
-for the actual tables and read-only query.
+account. See the [complete company authentication flow](docs/webhook-v4.md#company-delivery-step-by-step)
+and [database example](docs/webhook-v4.md#read-only-database-attribution-example).
 
 ## Your data, your decisions
 

@@ -45,7 +45,13 @@ The database-approved snapshot is authoritative. Editing a file is not
 activation; `serve` refuses unapplied changes. `--config` is global and defaults
 to `config.json` when omitted.
 
-## 2. Configure Consumer credentials privately
+## 2. Choose personal or company authentication
+
+For a personal inbox, use the credentials below. For a company-managed connection,
+use [company employee authentication](#company-employee-authentication) instead:
+personal signing credentials do not establish which employee sent a recording.
+
+### Personal credentials
 
 V4 selects **one authentication mode per inbox**, with no fallback. Consumer
 requires the app's HMAC signing key; configure a separate bearer too for shared
@@ -80,13 +86,24 @@ target/release/aurora-webhook --config config.local.json serve
 `doctor` checks local config/files/environment only. It may create a configured
 folder root, but makes no network, authentication or inference probe.
 
-Business uses pinned Operations proofs instead of Consumer credentials. Verified
-signed organization/user IDs establish stable ownership; the issuer-verified work
-email is separate first-admission attribution, never an app/body field or a
-speaker label. Updated app disclosure and attribution capability are required
-before Operations grants authority. Onboarding, qualification and activation
-require separate approval; see the [integration guide](webhook-v4.md).
-Never use public synthetic pins for real company data.
+### Company employee authentication
+
+Aurora's **Business backend** (internally called **Operations**) authenticates the
+employee and issues upload permissions. You run the receiver, not this backend.
+The employee signs into Aurora and the app obtains a short-lived signed proof
+automatically for each upload; do not paste a personal signing secret or the
+employee's login credentials into the company receiver.
+
+Configure company mode with the approved company/receiver IDs and Aurora public
+verification keys. The app sends its proof in the same request's `Authorization`
+header as the recording JSON. After verification, the receiver stores the signed
+company/user IDs and verified work email alongside the event, not inside the
+recording JSON. There is no separate employee signup or “insert user” call to
+your database. See the [complete flow and database mapping](webhook-v4.md#company-delivery-step-by-step).
+
+Compatible app disclosure/capability, company onboarding, authenticated
+qualification and activation require separate approval. This source alone does
+not enable company delivery. Never use public synthetic keys for real company data.
 
 ## 3. Check with fictional content
 
@@ -137,7 +154,7 @@ V4 routing needs explicit `webhook_v4.consumer_destinations:true` plus approved
 `destinations` entries. Default false means no latent jobs. Only new accepted
 Consumer metadata events route; exact retries do not. Each output is the
 individual original request, **not an accumulated recording snapshot**.
-Business/Operations content never routes to Consumer destinations.
+Company content never routes to Consumer destinations.
 
 Review disclosure and target authority separately before enabling a model
 destination. A local CLI can use cloud inference. Local preflight and CHECK

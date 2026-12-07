@@ -8,7 +8,7 @@ creates destination work. Provider calls, historical processing and account
 setup are separate decisions, not connectivity checks.
 
 Explicit `webhook_v4.consumer_destinations:true` lets **Consumer metadata
-events** use the approved top-level `destinations` array. Operations rejects
+events** use the approved top-level `destinations` array. Company mode rejects
 this option and enabled Consumer destinations; Business recordings are never
 sent through these routes. Use owner-controlled [offline V4 export](webhook-v4.md)
 and separately reviewed downstream access for Business.

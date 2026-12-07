@@ -36,18 +36,29 @@ Protect clipboard/editor backups, encrypted storage, backups and same-user acces
 serve/doctor load the config-adjacent .env (or required --env-file PATH); process
 values win and restart reloads. Other commands/the Python sender do not load it.
 
-Business requires separately authorized pinned Operations proofs/qualification/
+Company authentication trusts Aurora's Business backend (internally Operations),
+not a service the receiver owner installs. Explain the flow before setup:
+the employee signs into Aurora; the app asks that backend to authorize an exact
+request using its method/path/IDs/body hash, without meeting content or caller-
+supplied identity; then sends the returned signed proof in Authorization alongside
+the recording JSON directly to the receiver. The receiver verifies with approved
+Aurora public keys before committing the request and its signed company/user/email
+together. There is no receiver employee signup or separate user-insertion call.
+Use docs/webhook-v4.md#company-delivery-step-by-step for the full storage mapping.
+
+Company mode requires separately authorized public keys, qualification and
 activation. Signed org/user IDs are stable ownership; issuer-verified user_email
 is separate first-admission attribution, never app/body input or an email-derived
 key. Preserve historical event/audio email across retries and address changes.
 Updated Business disclosure and attribution capability must precede grants;
 Consumer identity remains unchanged. Speaker IDs/labels are not verified people.
-Never use public synthetic pins or make unauthorized Operations/provider calls.
+Never use public synthetic keys, log/persist upload bearers or make unauthorized
+Aurora backend/provider calls.
 
 Optional Consumer routing requires webhook_v4.consumer_destinations:true and
 approved destinations. Each new metadata event routes its individual exact request,
 not an accumulated signed snapshot; edits may contain only changed fields.
-Exact retries never enqueue again. Operations content never routes to Consumer
+Exact retries never enqueue again. Company content never routes to Consumer
 destinations. Route changes must not silently process retained history.
 Offer literal private folder files before inference when they meet my goal.
 For agents, separately review disclosure and target authority. Fresh tasks, exact
