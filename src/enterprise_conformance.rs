@@ -27,7 +27,7 @@ use std::{
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-const VECTORS: &str = include_str!("../fixtures/enterprise-operations-trust-v1.json");
+const VECTORS: &str = include_str!("../tests/fixtures/drain/operations-trust.json");
 const EVENT: &str = "40000000-0000-4000-8000-000000000001";
 const SESSION: &str = "30000000-0000-4000-8000-000000000001";
 const OTHER_ID: &str = "30000000-0000-4000-8000-000000000099";
@@ -592,7 +592,7 @@ fn operations_conformance_refuses_local_legacy_consumer_and_orphan_store_adoptio
 #[tokio::test]
 async fn operations_conformance_v2_keeps_digest_scope_tenant_and_identity_binding() {
     versioned_manifest_conformance(include_bytes!(
-        "../fixtures/enterprise-local/manifest-v2.json"
+        "../tests/fixtures/drain/timed-manifest.json"
     ))
     .await;
 }
@@ -600,7 +600,7 @@ async fn operations_conformance_v2_keeps_digest_scope_tenant_and_identity_bindin
 #[tokio::test]
 async fn operations_conformance_v3_keeps_digest_scope_tenant_and_identity_binding() {
     versioned_manifest_conformance(include_bytes!(
-        "../fixtures/enterprise-local/manifest-v3.json"
+        "../tests/fixtures/drain/sample-transcript.json"
     ))
     .await;
 }

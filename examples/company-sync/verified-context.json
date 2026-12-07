@@ -1,8 +1,0 @@
-{
-  "org_id": "example-company",
-  "receiver_id": "example-sales",
-  "user_id": "20000000-0000-4000-8000-000000000001",
-  "session_id": "30000000-0000-4000-8000-000000000001",
-  "event_id": "40000000-0000-4000-8000-000000000001",
-  "manifest_sha256": "7d7ab3c6cd12192c1948afc80b152133ffefea9823a926ecb5592bfc0ee8bbe6"
-}

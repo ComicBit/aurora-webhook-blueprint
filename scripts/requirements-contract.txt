@@ -1,0 +1,2 @@
+# Offline contract checker only; not a receiver runtime dependency.
+jsonschema[format-nongpl]>=4.25.1,<5

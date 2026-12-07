@@ -154,7 +154,7 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_slice(include_bytes!(
-            "../../fixtures/enterprise-local/manifest-v3.json"
+            "../../tests/fixtures/drain/sample-transcript.json"
         ))
         .unwrap()
     }

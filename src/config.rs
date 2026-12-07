@@ -286,6 +286,13 @@ impl Config {
         }
     }
 
+    pub(crate) fn v4_destinations_enabled(&self) -> bool {
+        self.webhook_v4.as_ref().is_some_and(|settings| {
+            settings.auth_mode == crate::webhook_v4::AuthMode::Consumer
+                && settings.consumer_destinations
+        })
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema_version == 1, "unsupported configuration schema");
         ensure!(
@@ -523,5 +530,29 @@ mod tests {
             },
         ];
         assert!(c.validate().is_err());
+    }
+    #[test]
+    fn omitted_v4_routing_flag_preserves_approved_snapshot_bytes_and_digest() {
+        let old_settings = r#"{"auth_mode":"consumer","features":{"recording.transcript":false,"recording.audio":false,"notes.title":false,"notes.summary":false,"notes.action_items":false,"business.sales":false},"retention_seconds":null,"upload_ttl_seconds":86400,"max_artifact_bytes":268435456}"#;
+        let settings: crate::webhook_v4::Settings = serde_json::from_str(old_settings).unwrap();
+        assert!(!settings.consumer_destinations);
+        assert_eq!(serde_json::to_string(&settings).unwrap(), old_settings);
+        let mut config = Config {
+            data_dir: "/private/v4-inbox".into(),
+            consumer_enabled: false,
+            webhook_v4: Some(settings),
+            ..Default::default()
+        };
+        let approved = config.digest().unwrap();
+        let snapshot = serde_json::to_vec(&config).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Config>(&snapshot)
+                .unwrap()
+                .digest()
+                .unwrap(),
+            approved
+        );
+        config.webhook_v4.as_mut().unwrap().consumer_destinations = true;
+        assert_ne!(config.digest().unwrap(), approved);
     }
 }

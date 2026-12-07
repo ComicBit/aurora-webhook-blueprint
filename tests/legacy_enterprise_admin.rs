@@ -12,7 +12,7 @@ const EVENT: &str = "40000000-0000-4000-8000-000000000001";
 const SESSION: &str = "30000000-0000-4000-8000-000000000001";
 const EMPLOYEE: &str = "20000000-0000-4000-8000-000000000001";
 const STORAGE: &str = "00000000000000000000000000000001";
-const MANIFEST: &[u8] = include_bytes!("../fixtures/enterprise-local/manifest.json");
+const MANIFEST: &[u8] = include_bytes!("fixtures/drain/initial-manifest.json");
 
 struct Inbox {
     _temp: tempfile::TempDir,
@@ -50,8 +50,7 @@ impl Inbox {
         let mut config = json!({"data_dir": "data"});
         if local_enabled {
             let sample: Value =
-                serde_json::from_str(include_str!("../fixtures/enterprise-local/config.json"))
-                    .unwrap();
+                serde_json::from_str(include_str!("fixtures/drain/config.json")).unwrap();
             config["enterprise_local_v1"] = sample["enterprise_local_v1"].clone();
         }
         fs::write(

@@ -1,272 +1,182 @@
 # Security and operations
 
-For V4, also read the [shared protocol and retention guide](webhook-v4.md).
-V4 selects one configured authentication mode with no fallback, binds method,
-canonical target and raw-body hash, and checks every supplied/cleared field.
-Business DATA requires the currently activated receiver binding; the authenticated
-CHECK is a distinct no-write proof and qualification is not activation.
-Completed V4 content is permanent by default. Legacy expiry continues until an
-explicit owner decision; a SQLite-only backup does not preserve audio media.
+The [V4 packet guide](webhook-v4.md), [JSON Schema](../schema/webhook.schema.json)
+and [OpenAPI](../schema/openapi.json) describe the current interface. Source publication
+does not deploy, qualify or activate it.
 
-## Trust model
+## Authentication is not consent or speaker identity
 
-The endpoint receives confidential, **untrusted** meeting text. A valid HMAC
-proves possession of a signing key, not truth, participant consent or authority
-to act. Signature freshness is ±5 minutes. Event ids limit duplicate work only
-inside a finite metadata horizon. A manual resend with a new id may contain
-old text and be routed under a new configuration.
+Choose **one configured V4 authentication mode per inbox**, never fallback:
 
-Use private HTTPS through an authenticated VPN proxy; the listener must stay
-on a literal loopback address. See [private networking](networking.md). Never
-use Funnel, a public bind/tunnel or a secret URL as the security boundary.
-Keep signing enabled. Optional bearer authentication is defense in depth, not
-a replacement for raw-body signatures. Preserve exact bytes and signature
-headers through the proxy. A source-accepted `https://…ts.net` URL is not actual
-Aurora device/VPN delivery proof.
+- **Consumer:** required HMAC signing key and independently configured optional
+  bearer; recommend both. The V4 signature binds method, canonical application
+  route, exact raw-body hash, webhook ID and timestamp with 300-second freshness.
+  Credential possession does not identify an employee.
+- **Business:** pinned Ed25519 Operations proofs bound to environment,
+  organization, receiver, verified user, session/event, method/path/body digest,
+  scopes and short-lived replay identity. DATA requires the currently activated
+  approved binding. Only verified signed `org_id`/`user_id` become database
+  uploader attribution, stored separately from untrusted recording content.
+  Do not trust body identity, speaker labels, an invitation requester, WorkOS
+  tokens or public synthetic pins as employee proof. No issuer private key or
+  online license-seat lookup belongs in the receiver.
 
-[Company Sync](company-sync.md) uses a separate Operations upload proof: pinned
-Ed25519 verification, exact environment/tenant/receiver and manifest digest,
-immutable verified employee UUIDs and short-lived replay binding. The persisted
-identity authenticates the *uploader*, not meeting statements, speaker names,
-a claimed sale or participant consent. The invitation requester is not
-automatically every employee's uploader identity. The separate public local
-fixture profile must never be trusted with customer data. A receiver verifies
-Operations proof, not WorkOS tokens, and needs neither issuer private keys nor
-an online license-seat lookup. Revocation cannot erase already published content.
+Speaker IDs are recording-local; neither IDs nor labels establish a verified
+person. Signatures establish authenticity/integrity, not truth, participant
+authorization, task ownership, deadlines or authority to act.
 
-A prompt cannot guarantee prevention of prompt injection. Keep the default
-`destinations: []` unless a destination is wanted. For processing, prefer
-read-only proposals and human approval before effects. Enforce action identity
-and idempotency **at the destination**. Legacy payloads do not establish stable
-action IDs. V4 IDs are recording-local, not task ownership, deadlines or verified assignments.
+Every supplied **or cleared** field requires its own permission:
+`recording.transcript`, `recording.audio`, `notes.title`, `notes.summary`,
+`notes.action_items`, `business.sales`. Speaker registry/count/languages/rename
+require transcript permission. Business permissions must fit both signed grants
+and receiver-owner approval. Audio and sales need their separate entitlement,
+disclosure and opt-in; Consumer supports neither.
 
-## Configuration, disclosure and authority
+An authenticated empty `POST /v4/check` writes no session, replay record or media
+and creates no destination work. Business CHECK and DATA proofs are distinct
+and cannot substitute for each other. Qualification is not activation; changing
+the binding-relevant settings requires requalification and separate activation.
+Do not infer either from a source change, hostname or app-reported success.
 
-`plan` reviews a proposed file; `apply --approve` activates it offline. The
-SQLite-approved configuration is canonical. `serve` refuses an edited file
-that has not been applied. Configuration changes never automatically grant
-historical work. An accepted real event commits its exact bytes and the
-selected destination intents together; a 204 means durable receipt, **not
-completed automation**. If any selected intent cannot fit, the whole new
-receipt is rejected rather than partially routed.
+Keep a literal loopback listener behind authorized private HTTPS; never Funnel,
+a public tunnel/bind or a secret URL security boundary. Preserve exact request
+bytes/headers and canonical paths. See [networking](networking.md).
+
+## Configuration and destination authority
+
+`plan` reviews; `apply --approve` activates offline under the owner lock.
+The SQLite-approved configuration is canonical; editing a file alone does not
+activate it, and `serve` rejects unapplied changes. A successful metadata receipt
+means durable acceptance, **not completed automation**. Exact retries return
+their original receipt without new work or renewed retention. Conflicting
+bytes/targets/owners and stale/skipped revisions are not a reason to make up IDs.
+
+Default `destinations: []` and `webhook_v4.consumer_destinations:false` create no
+latent jobs. Explicit Consumer routing uses owner-approved destinations for new
+metadata events only, carrying the exact individual request, never a silently
+assembled snapshot containing previously disclosed fields. Operations content
+is never routable to Consumer destinations. Route changes do not authorize
+retained-history processing or silently redirect existing intents.
 
 Each agent/remote destination needs separate `disclosure_approved` and
-`authority_approved` decisions. Review both **where content goes** and **what
-the selected target can do**. New tasks, saved local session continuations,
-Claude cloud follow-ups, Hermes API-owned sessions and Grok Bot routines have
-different authority. An existing target may have tools, history, credentials,
-other participants and broader permissions than a fresh tool-disabled task.
-The connector's request controls do not rewrite that target's policy.
+`authority_approved` decisions. Review recipient/provider, exact operation,
+target tools, credentials, history, participants and retention. A new task,
+saved-session continuation and existing remote target carry different authority.
+The receiver cannot rewrite server-owned policy or retract accepted effects.
+Treat every recording field as untrusted data; a proposal-only prompt is not
+prompt-injection protection. Enforce action identity/idempotency at the actual
+destination. Recording-local action IDs are not global task identity.
 
-Enabling a local CLI does not establish local inference. Review the actual
-provider, routing/fallback behavior, telemetry and persistence before sharing
-meeting content. For fully local requirements, reject a hosted fallback.
-`doctor` checks local files/configuration/environment only—no network,
-authentication, model, app or VPN probe. A passed check is not a sandbox audit.
-
-Backfill needs **new historical disclosure/action consent**, a private preview
-and explicit approval of the exact selection. Selection uses retained receipt
-time, not the meeting date. The frozen plan binds receipt incarnation, event
-id/hash/expiry, receiver and config/destination fingerprints. It expires after
-at most 15 minutes; no more than 1,000 new intents per plan. Approval cannot
-revive expired/deleted bodies, substitute changed targets or renew retention.
-Test events are excluded from every outward path, including folders/backfill.
+Local CLI execution does not imply local inference. Audit provider routing,
+fallback, telemetry and persistence; reject hosted fallback for local-only
+requirements. `doctor` is local config/files/environment preflight, may create
+a folder root, and makes no network/authentication/inference probe or sandbox
+guarantee. See [agent boundaries](agents.md).
 
 ## Host, secrets and storage
 
-Run under a dedicated nonadministrator account on an encrypted, patched,
-awake host. Protect the service's installation and configuration from other
-writers. Use a private data directory outside synced folders. Existing managed
-directories must be 0700 and files 0600; symlinks in managed paths are rejected.
-Use real paths and trusted ancestors, such as `/private/tmp` rather than the
-macOS `/tmp` symlink. Private permissions are not encryption. FileVault/LUKS
-and protected backups are separate deployment requirements.
+Use a patched, encrypted, awake host and dedicated nonadministrator account.
+Protect installation/config from other writers. Managed directories must be
+0700 and files 0600 outside shared/synced folders, with trusted non-symlink
+ancestors. Use real paths such as `/private/tmp` on macOS. Permissions are not
+encryption or protection from root, same-user processes or a compromised binary.
+The receiver is not multiuser isolation; dedicated workspaces/profiles are not
+an OS sandbox. Do not expose personal homes, browser/email state, SSH keys,
+production credentials or personal agent sessions.
 
-Root, same-user processes, debuggers and a compromised agent binary can still
-read that account's files. Read-only CLI flags are not a filesystem read
-sandbox. Do not expose personal homes, email/browser profiles, SSH keys,
-production credentials or personal agent sessions to the workflow. Provision
-separate private workspaces and runtime profiles. The receiver is not a
-multiuser service and does not offer tenant isolation.
+Aurora owns its signing key: Generate only if absent, then Copy privately.
+Never substitute receiver `keygen`; it is synthetic tooling. `token-gen` emits
+a sensitive CSPRNG 32-byte URL-safe unpadded base64 bearer. Paste only the bearer
+into the app's Bearer setting. Never expose credentials in Git, argv, prompts,
+issues, screenshots or shared logs. Coordinate the single active signing key
+and interrupted sends when rotating; do not disable verification.
 
-Keep signing/bearer keys out of Git, argv, issues, prompts and shared logs.
-Aurora generates the app signing key; copy it, never replace it with receiver
-`keygen`. Signing proves authenticity/integrity and freshness; a distinct bearer
-adds shared authorization. Recommend both; signing remains required here.
-`token-gen` emits a sensitive CSPRNG 32-byte URL-safe unpadded base64 bearer.
-Paste only that bearer into Aurora Authentication → Bearer.
+With explicit approval, ignored `.env` can hold credentials beside the selected
+config. `serve`/`doctor` load it, or global `--env-file PATH` selects a required
+file. Implicit absence is optional. Files must be owned, regular, single-link,
+exactly 0600, with trusted non-symlink ancestors; maximum 64 KiB. The whole file
+is parsed before environment changes/runtime threads, never executed. Inherited
+process values win; restart to reload. Other commands and the process-env-only
+Python sender do not load it. Never shell-source it.
 
-With explicit user approval, 0.2.1 can store both in an ignored private `.env`;
-the tracked `.env.example` contains placeholders only. `serve` and `doctor` load
-the file beside the selected config, or global `--env-file PATH` (explicit
-missing fails; implicit missing is optional). The file must be owned, regular,
-single-link, exactly 0600, with trusted non-symlink ancestors; maximum 64 KiB.
-The entire dotenv file is parsed before environment changes and before runtime
-threads start, never executed. Inherited process variables take precedence.
-Restart after changes; there is no per-request reload. Other commands and key
-generators do not load it; 0.2.0 binaries do not implement this feature.
+Use protected input/catalog or a trusted editor; account for clipboard history,
+editor swap/backups, OS encryption and backup custody. Adapters clear the
+environment and allow only fixed runtime values and selected credentials;
+profile files and OS credential stores remain sensitive separate state.
 
-Use protected masked input/catalog or a trusted local editor. Account for
-clipboard history, editor swap/backups, OS storage encryption and backup access;
-0600 does not protect against same-user processes or synced-folder disclosure.
-Do not shell-source `.env`, including for the process-env-only Python sender.
-This implementation has one active signing key: coordinate Aurora/receiver
-rotation and interrupted sends. Adapter variables work via the loaded process
-environment, but adapters still clear it: only fixed locale/path/private-home
-values and explicitly selected runtime credentials are provided. Runtime
-profiles and provider-side authentication remain sensitive disk/remote state.
-See [agent boundaries](agents.md) for exactly what is and is not inherited.
+SQLite uses WAL and FULL synchronization, but durability depends on storage/OS
+honoring synchronization. Keep live storage off shared/synced filesystems; never
+edit managed database/export files. Logical quotas do not bound database/WAL
+high-water allocation, media, outputs, profile state or backups. Monitor actual
+free disk. Limits refuse admission rather than evict permanent recordings.
+Private media trees must never be public or writable by other processes.
+An offline host is not a durable cloud relay; sender retries are finite.
 
-SQLite uses bundled `rusqlite`, WAL and FULL synchronization, with one daemon
-writer behind a bounded command channel. Durability still depends on the
-filesystem, OS and storage device honoring synchronization. Do not place the
-live database on a shared/synced filesystem. Do not edit the database or
-receiver-owned export artifacts directly.
+## Retention, deletion and copies
 
-The default **logical** budget is 256 MiB, with 1,000 pending/in-flight
-deliveries, 100,000 receipts, eight intake slots, four active deliveries,
-64 connections and 256 MiB free-disk headroom. There are at most 16 destinations.
-Bodies are capped at 8 MiB. Delivery result capacity is reserved per destination;
-logical accounting does not cap database/WAL high-water allocation, folder
-copies, profile state, backups or migration files. Capacity/storage admission
-failures return 503. Monitor real free space and availability. An offline host
-is not a durable cloud relay; Aurora has a finite retry budget.
+Completed V4 metadata/audio are **permanent by default**:
+`webhook_v4.retention_seconds:null`. Only explicit receiver-owner finite
+retention changes that policy. Completion deadlines are frozen, never extended
+by retries or edits. Partial audio has a separate bounded upload TTL; partial
+cleanup does not erase the metadata snapshot or authorize artifact replacement.
 
-Enterprise uses its own logical recording, manifest, record and replay budget;
-the consumer caps are unchanged. An audio receipt reserves its declared
-length. Media files live under the private `enterprise-media` directory;
-never serve that directory publicly or allow other processes to write there.
-Expiry fences incomplete uploads before removing their files and releases
-capacity only after cleanup. Dedicated Enterprise work bounds memory by chunk
-size and intake slots. A normal process restart reconciles interrupted writes;
-physical power-loss guarantees still depend on storage and OS behavior.
+Receiver-owner `v4-export SESSION_UUID --output NEW_DIRECTORY` and
+`v4-delete SESSION_UUID --approve` are offline owner-lock operations.
+Export separates current snapshot, exact original requests/digests, verified
+attribution and completed media. The current snapshot is not the signed raw
+request. Outputs and inspection commands expose confidential data: use trusted
+terminals/private paths and never attach real exports to public issues.
 
-## Independent delivery and ambiguous failures
+There is **no client recording DELETE route**. Phone deletion does not delete
+receiver content; action-item DELETE removes only that item. Local deletion/
+retention cancels pending Consumer jobs and removes queued raw payloads/results.
+Minimal verified receipt metadata remains for deduplication. Neither operation
+recalls published folders, admitted provider work or remote histories.
+Folder exports are independent retained copies, not a database view.
 
-Each destination owns its own durable delivery state; a stalled destination
-does not serialize every other destination. Scheduling permits at most one
-in-flight delivery per destination and a bounded global total. The intent
-records a destination revision. Changed or disabled destinations do not
-silently redirect already-created intents; inspect `blocked_revision` status.
+Logical deletion is not forensic erasure: SQLite/WAL/free pages, snapshots,
+SSDs, backups, runtime profiles and provider histories can retain data.
+Define encryption/key management and each copy's access/deletion policy
+separately. Revocation does not erase already published content.
 
-Automatic retry with bounded backoff is reserved for **positive non-admission**.
-A timeout, process exit, malformed/overflowed result, transport failure or
-crash after claim may have occurred after external work started. Such cases
-become `needs_review`; in-flight work found on restart also needs review.
-A `handed_off` state establishes admission only, not completion. Even
-`completed` does not establish correctness of a model's answer.
+## Ambiguous delivery and recovery
 
-After reconciling the selected target, an offline
-`retry DELIVERY_ID --acknowledge-duplicate-risk` can authorize a repeat of an
-eligible terminal delivery under the same enabled revision. This creates a
-new repeat identity and can duplicate effects; it does not extend expiry.
-Do not blindly retry to make a status green. Local process-group cancellation
-does not retract admitted cloud work, a detached Hermes gateway task, an
-existing routine's effects or a provider charge.
+Destinations progress independently with bounded concurrency and one in-flight
+delivery per destination. Changed/disabled revisions block old intents rather
+than redirecting them. Only positive **non-admission** permits automatic retry.
+Timeouts, uncertain transport/process outcomes, malformed/overflowed results
+and interrupted in-flight work need review. `handed_off` is admission, not
+completion; even `completed` does not prove a model answer correct.
 
-Graceful shutdown and fatal listener errors drain local task guards. A receiver
-SIGKILL, kernel crash or power failure cannot execute those guards: a separate
-local child may survive. Use an approved service supervisor that owns the
-process tree; reconcile interrupted work before retrying. No service or power
-configuration is installed automatically.
+Reconcile the exact downstream target before authorizing a repeat with
+`retry DELIVERY_ID --acknowledge-duplicate-risk` offline. It can duplicate
+effects and never renews retention. Killing a CLI/process group cannot retract
+gateway/cloud work or charges. SIGKILL/power failure cannot run cleanup guards;
+an approved supervisor must own the process tree. Never remove a live lock or
+weaken file checks to bypass a command failure.
 
-## Retention, logical deletion and export copies
+`backup --output NEW_PRIVATE_FILE` is an offline consistent SQLite backup,
+**not a media backup**. With the receiver and other administration stopped,
+preserve the matching private media trees and approved config in the same
+encrypted backup set, retaining permissions/names. A casual copy of just the
+live SQLite file misses WAL state. Integrity verification is not proof of
+recovery or external effects.
 
-Default payload/result retention is **604800 seconds (7 days)** from original
-receipt. Deduplication metadata/tombstones expire
-**2592000 seconds (30 days) after that original payload deadline**. Duplicates,
-explicit retry, backfill and import never extend those immutable deadlines.
-After the finite metadata horizon, an old id may be accepted as new work.
+Before upgrading an existing installation, back up including media, explicitly
+settle old pending requests unchanged, and separately approve any protected
+history capture/hold. V4 permanence is not retroactive: existing expiry still
+applies to older content, and already expired content cannot be restored by
+changing policy. Do not reinterpret old bytes, regenerate IDs or silently replay.
 
-Minimal delivery metadata separately records `submission_state` and bounded
-external identifiers until metadata expiry. Thus `expired` or `deleted` local
-content does not falsely imply that an already-admitted remote task stopped
-or was erased. Late observed receipts may update that metadata without
-restoring raw notes or result content.
+Test restoration offline in isolation with all destinations disabled, using
+matching SQLite/media/config and the same approved receiver identity. Review
+current authorized trust pins: backups can contain retired pins and forget
+newer receipt/deduplication/approval decisions. Reconcile downstream state
+before enabling anything; never run two restored receivers with active routes.
+No automatic restore, service installation or power-policy change is implied.
 
-`delete EVENT_ID` logically removes local raw content and delivery results;
-`expire` removes overdue content and eventually finite metadata. Neither
-operation is forensic erasure. SQLite/WAL/free pages, filesystem snapshots,
-SSDs, backups, runtime profiles, provider histories and folder copies can
-retain data. Even SQLite's configured secure-delete behavior cannot guarantee
-physical erasure. Define encryption, key management and retention separately.
-
-Folder exports are **separate retained copies**, not a database view. The
-bundle uses an event-id SHA-256 directory, no-replace private files and a
-hash receipt published last. It can reconcile matching partial files but
-refuses edited/conflicting/symlink artifacts. The bundle is not atomically
-published as a whole. Do not claim that database deletion removes a folder,
-or that editing a generated Markdown file updates the source inbox.
-
-`show EVENT_ID`, `result DELIVERY_ID` and imported-history
-`legacy-result EVENT_ID` deliberately print sensitive bytes.
-`status` and `list` expose operational ids/hashes/times, not transcripts; those
-metadata can still be identifying. `export --output NEW_FILE` creates sensitive
-**normalized JSONL**, not an exact signed-raw backup or a transactional
-whole-inbox snapshot while the receiver is changing. All exports have their
-own access/deletion policy. Never attach real exports to public bug reports.
-
-`enterprise-export` is an offline, explicit handoff of a **completed, retained**
-bundle. It writes verified attribution separately from untrusted manifest
-content. Give downstream processors read-only access to the bundle, not write
-access to the inbox or its service account. The receiver does not enqueue a
-consumer folder or agent job, run an agent, or backfill. Grant independent
-consumers access only after reviewing disclosure, tools, provider and
-retention. Copied data has separate deletion obligations.
-
-## Offline maintenance, backup and migration
-
-Read-only `status/list/show/result/legacy-result/export` can coexist with `serve`.
-`apply/delete/retry/expire/backup/import-go/backfill preview/backfill apply`
-require the exclusive owner lock: stop the receiver first. `plan` and `doctor`
-do not activate configuration. A command failure is not authorization to
-remove a live lock or weaken private-file checks.
-
-Use `backup --output NEW_PRIVATE_FILE` for a consistent SQLite backup, not a
-casual copy of only the database while WAL is active. The backup command is
-offline and verifies SQLite integrity, not external effects. Test restoration
-in isolation with all destinations disabled. An old backup can forget newer
-deduplication/approval decisions; reconcile downstream state before enabling
-workers. Restore itself has no dedicated CLI command: deployment-specific
-file replacement, private permissions and absolute config paths must be
-reviewed offline. Never run two receivers against a restored clone with
-active destinations.
-
-Back up before applying a schema upgrade; see the
-[offline upgrade steps](getting-started.md#upgrade-a-rust-schema-v1-inbox).
-For an inbox with Enterprise media, `backup` verifies the SQLite snapshot
-but does **not** copy audio. With the receiver and other admin commands
-stopped, include the entire private `enterprise-media` tree (if present) and
-the approved config in the same backup set. Preserve permissions and names,
-encrypt the backup, and restore the matching SQLite/media pair offline.
-Restoring old SQLite alone can lose newer upload/deduplication state and cannot
-restore missing audio. Test recovery with disposable data before trusting it.
-Schema v3 backups preserve their bound trust profile, organization and
-receiver. Restore only within that identity, and apply the latest authorized
-pin revision offline before serving; a backup can carry previously retired pins.
-
-For Go 0.1.0 migration, keep an untouched stopped bbolt backup. Use the
-read-only exporter and explicit `import-go --approve` procedure in
-[getting started](getting-started.md#migrate-from-the-go-010-inbox). Import
-preserves original ids, hashes, deadlines, available bounded results and prior
-delivery state as held history and creates zero jobs. Original state is
-reconciliation metadata, not a runnable status; `legacy-result EVENT_ID`
-retrieves an unexpired historical result separately from new delivery results.
-Export/import can stop partway. Inspect errors/counts and correct the source
-issue rather than assuming completion. Preserve old evidence until external
-work is reconciled; only an approved frozen backfill may create new intents.
-
-## Deployment checklist and evidence
-
-Before automatic export, establish participant authorization, private HTTPS
-from the actual device, VPN grants, signing rejection, test-event zero-outward
-behavior, durable receipt, duplicate suppression, restart recovery, capacity,
-delete/expiry behavior and intended target permissions. Run an approved
-supervised service on an awake host. This kit does not install a service,
-change power policy, sign in, configure a VPN or provision accounts for you.
-
-Read the [verification record](verification.md). Source controls, process
-doubles and historical Go tests are not evidence of current real-model,
-Aurora device or Linux runtime behavior. Report vulnerabilities privately
-through the repository owner's GitHub contact; never publish credentials or
-meeting content in an issue.
+Before real/automatic export, establish participant authorization, minimum
+fields, actual device/private HTTPS, effective grants, rejection behavior,
+durable receipt/restart, capacity, retention/deletion and target authority.
+Read [evidence limits](verification.md). Report vulnerabilities privately through
+the owner's GitHub contact, never with credentials or meeting content.

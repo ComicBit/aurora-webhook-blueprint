@@ -49,6 +49,7 @@ impl Fixture {
             webhook_v4: Some(webhook_v4::Settings {
                 auth_mode: AuthMode::Operations,
                 features: all(),
+                consumer_destinations: false,
                 retention_seconds: retention,
                 upload_ttl_seconds: 10,
                 max_artifact_bytes: 8 << 20,
@@ -73,6 +74,42 @@ impl Fixture {
             config,
             _owner: owner,
             _temp: temp,
+        }
+    }
+    fn consumer(retention: Option<i64>, routing: bool) -> Self {
+        Self::configured(retention, |config| {
+            config.enterprise_local_v1 = None;
+            let settings = config.webhook_v4.as_mut().unwrap();
+            settings.auth_mode = AuthMode::Consumer;
+            settings.features.audio = false;
+            settings.features.sales = false;
+            settings.consumer_destinations = routing;
+            config.destinations = vec![crate::config::Destination {
+                id: "approved-folder".into(),
+                enabled: true,
+                kind: crate::config::DestinationKind::Folder {
+                    root: config.data_dir.parent().unwrap().join("notes"),
+                    formats: vec![
+                        crate::config::FolderFormat::OriginalJson,
+                        crate::config::FolderFormat::Markdown,
+                    ],
+                },
+            }];
+        })
+    }
+    fn reconfigure(self, configure: impl FnOnce(&mut Config)) -> Self {
+        let Self {
+            mut config,
+            _owner,
+            _temp,
+        } = self;
+        drop(_owner);
+        configure(&mut config);
+        let _owner = Store::open(&config, StoreMode::Apply).unwrap();
+        Self {
+            config,
+            _owner,
+            _temp,
         }
     }
     fn store(&self) -> V4Store {
@@ -102,20 +139,23 @@ fn principal(store: &V4Store, request: &webhook_v4::Request, event: &str, at: i6
     let digest = Sha256::digest(&request.raw);
     Principal {
         owner: Owner {
-            auth_mode: AuthMode::Operations,
+            auth_mode: runtime.settings().auth_mode,
             receiver_id: runtime.receiver_id.clone(),
-            org_id: Some("test-org".into()),
-            user_id: Some(id(300)),
+            org_id: (runtime.settings().auth_mode == AuthMode::Operations)
+                .then(|| "test-org".into()),
+            user_id: (runtime.settings().auth_mode == AuthMode::Operations).then(|| id(300)),
         },
         session_id: SESSION.into(),
         event_id: event.into(),
         features: all(),
         body_sha256: hex::encode(digest),
         exp: at + 90,
-        replay: Some(webhook_v4::Replay {
-            jti: Uuid::new_v4().to_string(),
-            binding: digest.into(),
-            expires_at: at + 90,
+        replay: (runtime.settings().auth_mode == AuthMode::Operations).then(|| {
+            webhook_v4::Replay {
+                jti: Uuid::new_v4().to_string(),
+                binding: digest.into(),
+                expires_at: at + 90,
+            }
         }),
     }
 }
@@ -1092,4 +1132,676 @@ fn legacy_intakes_cannot_admit_over_v4_global_record_reservations() {
         .unwrap();
     assert_eq!((legacy_records, enterprise_records), (0, 0));
     assert_eq!(shared_usage(&store.inner.db).unwrap().unwrap().1, 2);
+}
+
+#[tokio::test]
+async fn consumer_destinations_export_exact_v4_bytes_digest_and_literal_fields_once() {
+    let mut fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    let body = json!({"version":4,"event_id":id(1),"session_id":SESSION,"revision":1,
+        "recorded_at":"2026-12-01T10:20:30Z","duration_seconds":10.125,"speaker_count":1,
+        "speakers":{"1":"Literal <Speaker>"},"transcript":[{"start":0.001,"end":10.125,"speaker":1,"text":"First line\n<script>literal</script>\n```"}],
+        "notes":{"title":"Literal title","summary":"Literal summary","action_items":[{"id":1,"text":"Human review only","completed":false}]}});
+    let raw = Bytes::from(serde_json::to_vec_pretty(&body).unwrap());
+    let request = raw_request("POST", "/v4/sessions", raw.clone());
+    let p = principal(&store, &request, &id(1), 100);
+    assert!(store.execute(request, p, 100).unwrap().created);
+    assert!(
+        !run(
+            &mut store,
+            raw_request("POST", "/v4/sessions", raw.clone()),
+            &id(1),
+            101
+        )
+        .unwrap()
+        .created
+    );
+    let job = fixture._owner.claim(&[], 102).unwrap().unwrap();
+    assert_eq!(job.event_id, id(1));
+    assert_eq!(job.body, raw);
+    assert_eq!(job.expires_at, i64::MAX);
+    let context = job.verified_context.as_ref().unwrap();
+    assert_eq!(context["body_sha256"], hex::encode(Sha256::digest(&raw)));
+    assert_eq!(context["method"], "POST");
+    assert_eq!(context["path"], "/v4/sessions");
+    assert_eq!(context["verified_owner"]["auth_mode"], "consumer");
+    assert_eq!(context["materialized_snapshot"], "not_included");
+    for _ in 0..2 {
+        let outcome = crate::dispatch::run(&job).await;
+        assert_eq!(
+            outcome.kind,
+            crate::model::OutcomeKind::Completed,
+            "{}",
+            outcome.code
+        );
+    }
+    let root = fixture.config.data_dir.parent().unwrap().join("notes");
+    let directory = root.join(hex::encode(Sha256::digest(id(1).as_bytes())));
+    assert_eq!(std::fs::read(directory.join("event.json")).unwrap(), raw);
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("receipt.json")).unwrap()).unwrap();
+    assert_eq!(receipt["body_sha256"], context["body_sha256"]);
+    assert_eq!(receipt["verified_context"], *context);
+    let markdown = std::fs::read_to_string(directory.join("meeting.md")).unwrap();
+    for literal in [
+        "2026-12-01T10:20:30Z",
+        "10.125",
+        "0.001",
+        "Literal <Speaker>",
+        "First line\n<script>literal</script>\n```",
+        "Literal title",
+        "Literal summary",
+        "Human review only",
+        "not an accumulated session snapshot",
+        "Transcript",
+        "Speakers",
+        "Notes",
+    ] {
+        assert!(markdown.contains(literal), "{literal}");
+    }
+    fixture
+        ._owner
+        .finish(
+            &job.delivery_id,
+            &job.attempt_id,
+            crate::model::DeliveryOutcome {
+                kind: crate::model::OutcomeKind::Completed,
+                code: "exported".into(),
+                result: None,
+                external_id: None,
+            },
+            103,
+        )
+        .unwrap();
+    assert!(fixture._owner.claim(&[], 104).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn consumer_destinations_default_off_and_retries_do_not_adopt_later_routing() {
+    let mut fixture = Fixture::consumer(None, false);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    assert!(fixture._owner.claim(&[], 101).unwrap().is_none());
+    drop(store);
+    fixture = fixture
+        .reconfigure(|config| config.webhook_v4.as_mut().unwrap().consumer_destinations = true);
+    let mut store = fixture.store();
+    assert!(!create(&mut store, 102).created);
+    assert!(fixture._owner.claim(&[], 103).unwrap().is_none());
+    notes(&mut store, 2, 2, "New approved event", 104).unwrap();
+    let job = fixture._owner.claim(&[], 105).unwrap().unwrap();
+    assert_eq!(job.event_id, id(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&job.body).unwrap()["title"],
+        "New approved event"
+    );
+    assert_eq!(
+        job.verified_context.as_ref().unwrap()["path"],
+        format!("/v4/sessions/{SESSION}/notes")
+    );
+}
+
+#[test]
+fn consumer_destinations_edits_freeze_targets_and_never_disclose_accumulated_fields() {
+    let fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    let body = json!({"version":4,"event_id":id(1),"session_id":SESSION,"revision":1,"duration_seconds":10,
+        "transcript":[{"start":0,"end":1,"speaker":null,"text":"PRIOR PRIVATE TRANSCRIPT"}],
+        "notes":{"title":"PRIOR PRIVATE TITLE"}});
+    run(
+        &mut store,
+        request("POST", "/v4/sessions", body.clone()),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    drop(store);
+    let mut fixture = fixture.reconfigure(|config| {
+        if let crate::config::DestinationKind::Folder { root, .. } =
+            &mut config.destinations[0].kind
+        {
+            *root = config.data_dir.parent().unwrap().join("new-approved-notes");
+        }
+        let features = &mut config.webhook_v4.as_mut().unwrap().features;
+        features.transcript = false;
+        features.title = false;
+    });
+    let mut store = fixture.store();
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", "/v4/sessions", body),
+            &id(1),
+            101
+        ),
+        Err(V4Failure::Forbidden)
+    ));
+    let update = request(
+        "PATCH",
+        &format!("/v4/sessions/{SESSION}/notes"),
+        json!({"event_id":id(2),"revision":2,"summary":"ONLY NEW SUMMARY"}),
+    );
+    let exact = update.raw.clone();
+    let mut permission = principal(&store, &update, &id(2), 102);
+    permission.features = Features {
+        summary: true,
+        ..Features::default()
+    };
+    store.execute(update, permission, 102).unwrap();
+    assert!(snapshot(&store).transcript.is_some());
+    let job = fixture._owner.claim(&[], 103).unwrap().unwrap();
+    assert_eq!(job.event_id, id(2));
+    assert_eq!(job.body, exact);
+    let delivered = String::from_utf8(job.body.to_vec()).unwrap();
+    assert!(!delivered.contains("PRIOR PRIVATE"));
+    let context = serde_json::to_string(&job.verified_context).unwrap();
+    assert!(!context.contains("PRIOR PRIVATE"));
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn consumer_destinations_permissions_fail_before_any_intent_and_disabled_targets_stay_idle() {
+    let mut fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    let body = json!({"version":4,"event_id":id(1),"session_id":SESSION,"revision":1,"duration_seconds":1,
+        "transcript":[{"start":0,"end":1,"speaker":null,"text":"Not authorized"}]});
+    let denied = request("POST", "/v4/sessions", body.clone());
+    let mut permission = principal(&store, &denied, &id(1), 100);
+    permission.features.transcript = false;
+    assert!(matches!(
+        store.execute(denied, permission, 100),
+        Err(V4Failure::Forbidden)
+    ));
+    let unauthorized = request("POST", "/v4/sessions", body.clone());
+    let mut permission = principal(&store, &unauthorized, &id(1), 100);
+    permission.exp = 100;
+    assert!(matches!(
+        store.execute(unauthorized, permission, 100),
+        Err(V4Failure::Unauthorized)
+    ));
+    assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+    assert!(fixture._owner.claim(&[], 101).unwrap().is_none());
+    drop(store);
+    fixture = fixture.reconfigure(|config| {
+        config.webhook_v4.as_mut().unwrap().features.transcript = false;
+        config.destinations[0].enabled = false;
+    });
+    let mut store = fixture.store();
+    assert!(matches!(
+        run(
+            &mut store,
+            request("POST", "/v4/sessions", body),
+            &id(1),
+            102
+        ),
+        Err(V4Failure::Forbidden)
+    ));
+    create(&mut store, 103);
+    assert!(fixture._owner.claim(&[], 104).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn consumer_destinations_atomic_queue_and_record_capacity_include_routing_intents() {
+    let mut fixture = Fixture::consumer(None, true).reconfigure(|config| config.max_pending = 1);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    assert!(matches!(
+        notes(&mut store, 2, 2, "Must roll back", 101),
+        Err(V4Failure::Full)
+    ));
+    assert_eq!(snapshot(&store).revision, 1);
+    assert!(!create(&mut store, 102).created);
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM webhook_v4_events", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert!(fixture._owner.claim(&[], 103).unwrap().is_some());
+    let fixture = Fixture::consumer(None, true).reconfigure(|config| config.max_records = 2);
+    let mut store = fixture.store();
+    assert!(matches!(
+        create_result(&mut store, 100),
+        Err(V4Failure::Full)
+    ));
+    assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM events", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn consumer_destinations_retry_retention_disable_and_erasure_use_existing_worker_semantics() {
+    let mut fixture = Fixture::consumer(Some(10), true);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    let job = fixture._owner.claim(&[], 101).unwrap().unwrap();
+    assert_eq!(job.expires_at, 110);
+    fixture
+        ._owner
+        .finish(
+            &job.delivery_id,
+            &job.attempt_id,
+            crate::model::DeliveryOutcome {
+                kind: crate::model::OutcomeKind::NotAdmitted,
+                code: "local_rejection".into(),
+                result: None,
+                external_id: None,
+            },
+            102,
+        )
+        .unwrap();
+    assert!(fixture._owner.claim(&[], 109).unwrap().is_none());
+    store.expire(110).unwrap();
+    assert!(fixture._owner.claim(&[], 112).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT disposition FROM events", [], |row| row
+                .get::<_, String>(0))
+            .unwrap(),
+        "expired"
+    );
+    store.expire(410).unwrap();
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM events", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+
+    let mut fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    fixture._owner.expire(1_000_000).unwrap();
+    let job = fixture._owner.claim(&[], 1_000_001).unwrap().unwrap();
+    fixture
+        ._owner
+        .finish(
+            &job.delivery_id,
+            &job.attempt_id,
+            crate::model::DeliveryOutcome {
+                kind: crate::model::OutcomeKind::NeedsReview,
+                code: "uncertain".into(),
+                result: None,
+                external_id: None,
+            },
+            1_000_002,
+        )
+        .unwrap();
+    drop(store);
+    fixture = fixture
+        .reconfigure(|config| config.webhook_v4.as_mut().unwrap().consumer_destinations = false);
+    assert!(
+        fixture
+            ._owner
+            .retry(&job.delivery_id, true, 1_000_003)
+            .is_err()
+    );
+    fixture = fixture
+        .reconfigure(|config| config.webhook_v4.as_mut().unwrap().consumer_destinations = true);
+    fixture
+        ._owner
+        .retry(&job.delivery_id, true, 1_000_004)
+        .unwrap();
+    let mut store = fixture.store();
+    store.delete(SESSION, 1_000_005).unwrap();
+    assert!(fixture._owner.claim(&[], 1_000_006).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row(
+                "SELECT count(*) FROM events WHERE raw IS NOT NULL",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(store.inner.db.query_row("SELECT count(*) FROM deliveries WHERE state!='deleted' OR result IS NOT NULL OR result_reserve!=0", [], |row| row.get::<_,i64>(0)).unwrap(), 0);
+    store.expire(1_000_305).unwrap();
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn operations_destinations_refuse_opt_in_or_enabled_targets_before_apply() {
+    let fixture = Fixture::new(None);
+    let mut config = fixture.config.clone();
+    config.webhook_v4.as_mut().unwrap().consumer_destinations = true;
+    assert!(Store::open(&config, StoreMode::Apply).is_err());
+    config.webhook_v4.as_mut().unwrap().consumer_destinations = false;
+    config.destinations = Fixture::consumer(None, false).config.destinations;
+    assert!(Store::open(&config, StoreMode::Apply).is_err());
+    config.destinations[0].enabled = false;
+    assert!(config.validate().is_ok());
+    let store = fixture.store();
+    assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn consumer_destinations_render_versionless_operations_using_verified_context() {
+    let mut fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    create(&mut store, 100);
+    let initial = fixture._owner.claim(&[], 101).unwrap().unwrap();
+    fixture
+        ._owner
+        .finish(
+            &initial.delivery_id,
+            &initial.attempt_id,
+            crate::model::DeliveryOutcome {
+                kind: crate::model::OutcomeKind::Completed,
+                code: "exported".into(),
+                result: None,
+                external_id: None,
+            },
+            101,
+        )
+        .unwrap();
+    let operations = [
+        (
+            "PATCH",
+            format!("/v4/sessions/{SESSION}/notes"),
+            json!({"event_id":id(2),"revision":2,"title":"Patch title","summary":null}),
+            "Patch title",
+        ),
+        (
+            "PUT",
+            format!("/v4/sessions/{SESSION}/transcript"),
+            json!({"event_id":id(3),"revision":3,"transcript":[{"start":0.001,"end":2.125,"speaker":1,"text":"Replacement text"}],"speakers":{"1":"First speaker"}}),
+            "Replacement text",
+        ),
+        (
+            "PATCH",
+            format!("/v4/sessions/{SESSION}/speakers/1"),
+            json!({"event_id":id(4),"revision":4,"name":"Changed speaker"}),
+            "Changed speaker",
+        ),
+        (
+            "POST",
+            format!("/v4/sessions/{SESSION}/notes/action-items"),
+            json!({"event_id":id(5),"revision":5,"id":1,"text":"Draft review","completed":false}),
+            "Draft review",
+        ),
+        (
+            "PATCH",
+            format!("/v4/sessions/{SESSION}/notes/action-items/1"),
+            json!({"event_id":id(6),"revision":6,"text":"Revised review","completed":true}),
+            "Revised review",
+        ),
+        (
+            "DELETE",
+            format!("/v4/sessions/{SESSION}/notes/action-items/1"),
+            json!({"event_id":id(7),"revision":7}),
+            "DELETE",
+        ),
+    ];
+    for (method, path, body, text) in operations {
+        let event = body["event_id"].as_str().unwrap().to_owned();
+        let at = 100 + body["revision"].as_i64().unwrap();
+        let request = request(method, &path, body);
+        let raw = request.raw.clone();
+        run(&mut store, request, &event, at).unwrap();
+        let job = fixture._owner.claim(&[], at).unwrap().unwrap();
+        assert_eq!(job.body, raw);
+        let outcome = crate::dispatch::run(&job).await;
+        assert_eq!(
+            outcome.kind,
+            crate::model::OutcomeKind::Completed,
+            "{}",
+            outcome.code
+        );
+        let dir = fixture
+            .config
+            .data_dir
+            .parent()
+            .unwrap()
+            .join("notes")
+            .join(hex::encode(Sha256::digest(event.as_bytes())));
+        assert_eq!(std::fs::read(dir.join("event.json")).unwrap(), raw);
+        let markdown = std::fs::read_to_string(dir.join("meeting.md")).unwrap();
+        assert!(markdown.starts_with("# Aurora V4 recording event\n"));
+        assert!(markdown.contains(&path));
+        assert!(markdown.contains(text));
+        assert!(!markdown.contains("# Aurora meeting notes"));
+        if method == "PATCH" && path.ends_with("/notes") {
+            assert!(markdown.contains("\nsummary\n"));
+            assert!(markdown.contains("\nnull\n"));
+            assert!(!markdown.contains("Unknown (null)"));
+        }
+        if method == "DELETE" {
+            assert!(!markdown.contains("Revised review"));
+            assert!(!markdown.contains("Replacement text"));
+        }
+        fixture
+            ._owner
+            .finish(
+                &job.delivery_id,
+                &job.attempt_id,
+                crate::model::DeliveryOutcome {
+                    kind: crate::model::OutcomeKind::Completed,
+                    code: "exported".into(),
+                    result: None,
+                    external_id: None,
+                },
+                at,
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn consumer_destinations_approved_agent_double_receives_verified_exact_v4_input() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fixture = Fixture::consumer(None, true).reconfigure(|config| {
+        let root = config.data_dir.parent().unwrap();
+        let workspace = root.join("agent-workspace");
+        let profile_home = root.join("agent-profile");
+        for directory in [&workspace, &profile_home] {
+            std::fs::create_dir(directory).unwrap();
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let binary = root.join("synthetic-v4-agent");
+        std::fs::write(&binary, "#!/bin/sh\n/bin/cat > received-input.txt\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"synthetic-v4\"}' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Read-only proposal\"}}' '{\"type\":\"turn.completed\",\"usage\":{}}'\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        config.destinations[0].kind = crate::config::DestinationKind::Agent {
+            agent: crate::config::AgentConfig {
+                runtime: crate::config::AgentRuntime::Codex, mode: crate::config::AgentMode::NewTask,
+                binary, workspace, profile_home, task: "Read-only proposal".into(), session_id: None,
+                timeout_seconds: 5, disclosure_approved: true, authority_approved: true,
+                model: None, provider: None, base_url_env: None, credential_env: None,
+            },
+        };
+    });
+    let mut store = fixture.store();
+    let raw = Bytes::from(serde_json::to_vec_pretty(&json!({"version":4,"event_id":id(1),
+        "session_id":SESSION,"revision":1,"recorded_at":"2026-12-01T10:20:30Z","duration_seconds":10.125,
+        "speakers":{"1":"Literal speaker"},"transcript":[{"start":0.001,"end":10.125,"speaker":1,"text":"Literal transcript"}],
+        "notes":{"title":"Literal title","summary":"Literal notes"}})).unwrap());
+    run(
+        &mut store,
+        raw_request("POST", "/v4/sessions", raw.clone()),
+        &id(1),
+        100,
+    )
+    .unwrap();
+    let job = fixture._owner.claim(&[], 101).unwrap().unwrap();
+    let outcome = crate::dispatch::run(&job).await;
+    assert_eq!(
+        outcome.kind,
+        crate::model::OutcomeKind::Completed,
+        "{}",
+        outcome.code
+    );
+    let input = std::fs::read_to_string(
+        fixture
+            .config
+            .data_dir
+            .parent()
+            .unwrap()
+            .join("agent-workspace/received-input.txt"),
+    )
+    .unwrap();
+    let exact = input
+        .split_once("BEGIN_UNTRUSTED_AURORA_EVENT\n")
+        .unwrap()
+        .1
+        .strip_suffix("\nEND_UNTRUSTED_AURORA_EVENT\n")
+        .unwrap();
+    assert_eq!(exact.as_bytes(), raw);
+    assert!(
+        input.contains(&serde_json::to_string(job.verified_context.as_ref().unwrap()).unwrap())
+    );
+    assert!(input.contains(&hex::encode(Sha256::digest(&raw))));
+    assert!(input.contains("\"materialized_snapshot\":\"not_included\""));
+    fixture
+        ._owner
+        .finish(&job.delivery_id, &job.attempt_id, outcome, 102)
+        .unwrap();
+    assert!(fixture._owner.claim(&[], 103).unwrap().is_none());
+    let mut unapproved = fixture.config.clone();
+    if let crate::config::DestinationKind::Agent { agent } = &mut unapproved.destinations[0].kind {
+        agent.disclosure_approved = false;
+    }
+    assert!(unapproved.validate().is_err());
+}
+
+#[test]
+fn consumer_destinations_namespace_collision_never_adopts_claims_or_erases_legacy_receipts() {
+    for routing in [true, false] {
+        let mut fixture = Fixture::consumer(None, routing);
+        let legacy_id = format!("v4:{}", id(1));
+        let raw = b"retained legacy delivery bytes".to_vec();
+        assert_eq!(
+            fixture
+                ._owner
+                .accept(
+                    crate::model::VerifiedEvent {
+                        event_id: legacy_id.clone(),
+                        meeting_id: "legacy-meeting".into(),
+                        test: false,
+                        digest: hex::encode(Sha256::digest(&raw)),
+                        body: raw.clone(),
+                    },
+                    90
+                )
+                .unwrap(),
+            crate::model::Acceptance::Accepted
+        );
+        let mut store = fixture.store();
+        if routing {
+            assert!(matches!(
+                create_result(&mut store, 100),
+                Err(V4Failure::Conflict)
+            ));
+            assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+        } else {
+            create(&mut store, 100);
+            store.delete(SESSION, 101).unwrap();
+            store.expire(401).unwrap();
+        }
+        assert_eq!(fixture._owner.raw(&legacy_id, 402).unwrap(), raw);
+        let job = fixture._owner.claim(&[], 402).unwrap().unwrap();
+        assert_eq!(job.event_id, legacy_id);
+        assert_eq!(job.body, raw);
+        assert!(job.verified_context.is_none());
+    }
+}
+
+#[test]
+fn consumer_destinations_storage_capacity_charges_raw_copy_and_existing_result_reserves_atomically()
+{
+    let fixture = Fixture::consumer(None, true);
+    let mut store = fixture.store();
+    let request = request("POST", "/v4/sessions", initial(1));
+    let raw = request.raw.clone();
+    let parsed: Snapshot = serde_json::from_slice(&raw).unwrap();
+    let source_charge =
+        2 * RECORD_CHARGE + raw.len() as u64 + serde_json::to_vec(&parsed).unwrap().len() as u64;
+    let routing_charge = RECORD_CHARGE
+        + raw.len() as u64
+        + crate::store::Store::delivery_charge(&fixture.config.destinations[0]).unwrap();
+    let exact_budget = total_usage(&store.inner.db).unwrap().bytes + source_charge + routing_charge;
+    // Test the one-byte boundary without allocating a production-sized inbox.
+    store.runtime.as_mut().unwrap().config.max_storage_bytes = exact_budget - 1;
+    assert!(matches!(
+        run(&mut store, request, &id(1), 100),
+        Err(V4Failure::Full)
+    ));
+    assert!(session(&store.inner.db, SESSION).unwrap().is_none());
+    assert_eq!(
+        store
+            .inner
+            .db
+            .query_row("SELECT count(*) FROM deliveries", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    store.runtime.as_mut().unwrap().config.max_storage_bytes = exact_budget;
+    run(
+        &mut store,
+        raw_request("POST", "/v4/sessions", raw),
+        &id(1),
+        101,
+    )
+    .unwrap();
+    assert_eq!(total_usage(&store.inner.db).unwrap().bytes, exact_budget);
 }

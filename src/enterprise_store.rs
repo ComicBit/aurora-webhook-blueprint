@@ -1279,7 +1279,7 @@ mod tests {
         ) -> Self {
             let event = Uuid::from_u128(id).to_string();
             let mut value: Value = serde_json::from_slice(include_bytes!(
-                "../fixtures/enterprise-local/manifest-v2.json"
+                "../tests/fixtures/drain/timed-manifest.json"
             ))
             .unwrap();
             value["event_id"] = json!(event);
@@ -1573,7 +1573,7 @@ mod tests {
         fn project(store: &EnterpriseStore, at: i64) -> std::collections::BTreeMap<String, Value> {
             let mut statement = store
                 .db
-                .prepare(include_str!("../scripts/enterprise-projection.sql"))
+                .prepare(include_str!("../tests/fixtures/drain/projection.sql"))
                 .unwrap();
             statement
                 .query_map(rusqlite::named_params! {":as_of": at}, |row| {
@@ -1750,7 +1750,7 @@ mod tests {
     fn v3_exact_structured_transcript_survives_restart_export_and_erasure() {
         let fixture = Fixture::new(1 << 20);
         let raw = Bytes::from_static(include_bytes!(
-            "../fixtures/enterprise-local/manifest-v3.json"
+            "../tests/fixtures/drain/sample-transcript.json"
         ));
         let value: Value = serde_json::from_slice(&raw).unwrap();
         let upload = Upload {
@@ -1782,7 +1782,7 @@ mod tests {
         assert_eq!(retained.as_slice(), upload.raw.as_ref());
         let projection: (String, Option<String>, i64, i64) = store
             .db
-            .prepare(include_str!("../scripts/enterprise-projection.sql"))
+            .prepare(include_str!("../tests/fixtures/drain/projection.sql"))
             .unwrap()
             .query_row(rusqlite::named_params! {":as_of": 101}, |row| {
                 Ok((

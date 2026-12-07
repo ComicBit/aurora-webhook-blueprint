@@ -420,7 +420,7 @@ pub fn validate_body(body: Vec<u8>, id: &str) -> Result<VerifiedEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const FIXTURE: &[u8] = include_bytes!("../fixtures/meeting.completed.json");
+    const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/drain/meeting.json");
     #[test]
     fn signed_bytes_alternatives_and_freshness() {
         let secrets = Secrets {

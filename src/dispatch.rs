@@ -338,9 +338,13 @@ fn prompt(job: &DeliveryJob, task: &str) -> Result<Vec<u8>> {
     let correlation = serde_json::to_string(
         &json!({"event_id":job.event_id,"delivery_id":job.delivery_id,"attempt_id":job.attempt_id,"destination_id":job.destination.id}),
     )?;
-    let prefix = format!(
-        "{TRUST}Operator task: {task}\nReceiver correlation: {correlation}\nBEGIN_UNTRUSTED_AURORA_EVENT\n"
-    );
+    let mut prefix = format!("{TRUST}Operator task: {task}\nReceiver correlation: {correlation}\n");
+    if let Some(context) = &job.verified_context {
+        prefix.push_str("Receiver-verified request context: ");
+        prefix.push_str(&serde_json::to_string(context)?);
+        prefix.push_str("\nV4 input is only the exact request event for the stated method/path. Omitted fields are not disclosed; no accumulated snapshot is included or claimed signed. Transcript offsets are recording-relative seconds; speaker labels are not verified identities.\n");
+    }
+    prefix.push_str("BEGIN_UNTRUSTED_AURORA_EVENT\n");
     let suffix = b"\nEND_UNTRUSTED_AURORA_EVENT\n";
     ensure!(
         prefix.len() + job.body.len() + suffix.len() <= MAX_INPUT,
@@ -836,20 +840,32 @@ pub async fn run(job: &DeliveryJob) -> DeliveryOutcome {
     if !job.destination.enabled {
         return refused("destination_disabled");
     }
-    #[derive(serde::Deserialize)]
-    struct EventFields {
-        id: Option<String>,
-        #[serde(default)]
-        test: bool,
-    }
-    let event: EventFields = match serde_json::from_slice(&job.body) {
-        Ok(v) => v,
-        Err(_) => return refused("invalid_event"),
+    let event_id = if job.verified_context.is_some() {
+        #[derive(serde::Deserialize)]
+        struct RecordingEvent {
+            event_id: Option<String>,
+        }
+        match serde_json::from_slice::<RecordingEvent>(&job.body) {
+            Ok(event) => event.event_id,
+            Err(_) => return refused("invalid_event"),
+        }
+    } else {
+        #[derive(serde::Deserialize)]
+        struct LegacyEvent {
+            id: Option<String>,
+            #[serde(default)]
+            test: bool,
+        }
+        let event: LegacyEvent = match serde_json::from_slice(&job.body) {
+            Ok(event) => event,
+            Err(_) => return refused("invalid_event"),
+        };
+        if event.test {
+            return refused("test_event_no_delivery");
+        }
+        event.id
     };
-    if event.test {
-        return refused("test_event_no_delivery");
-    }
-    if event.id.as_deref() != Some(job.event_id.as_str()) {
+    if event_id.as_deref() != Some(job.event_id.as_str()) {
         return refused("event_identity_mismatch");
     }
     if preflight(&job.destination).is_err() {
@@ -910,6 +926,7 @@ mod tests {
                 br#"{"id":"event","test":false,"text":"$(forbidden) <script>canary</script>"}"#,
             ),
             expires_at: now() + 60,
+            verified_context: None,
         }
     }
     fn executable(path: &Path, body: &str) {

@@ -1,123 +1,98 @@
 # Private HTTPS ingress
 
-Reviewed 2026-10-31 against the primary sources below. Private transport and
-model inference location are separate decisions. A local agent CLI can still
-send content to a cloud provider.
+Keep the receiver on a **literal loopback address**, normally `127.0.0.1:8787`,
+behind private HTTPS. Transport privacy and model inference location are
+separate decisions: a local CLI can still send content to a cloud provider.
 
-## Use an existing VPN when suitable
+## Reuse a suitable trusted VPN
 
-A trusted existing VPN is sufficient if the sending iPhone/Mac can resolve and
-reach a private HTTPS DNS hostname, its certificate is trusted, and access is
-limited to the intended senders. Configure your existing HTTPS reverse proxy
-to reach the loopback receiver and preserve the body and signature headers.
-Do not assume a custom hostname can simply replace a Tailscale Serve hostname.
-This is deployment guidance, not an app compatibility result.
+The sending device must resolve and reach a private HTTPS DNS hostname with
+trusted TLS and access limited to intended senders. Configure the authorized
+reverse proxy to preserve exact body bytes, methods, operation paths,
+authorization/signature headers and audio range/digest headers. Disable
+credential/body logging and body transformations. V4 rejects content encoding;
+JSON and chunks are bounded to 1 MiB with a 15-second body timeout.
 
-## No VPN yet: recommend Tailscale Serve
+Aurora's endpoint is the **receiver base**, not an individual webhook route:
 
-Tailscale provides an encrypted private overlay between authenticated devices.
-Packets may traverse the internet and DERP relays; DERP cannot decrypt the
-WireGuard payload. It is not offline delivery, a model sandbox or a guarantee
-that data never uses third-party infrastructure.
+```text
+https://<machine>.<tailnet>.ts.net:8443
+```
 
-Obtain permission before installing, signing in, enabling HTTPS or changing
-tailnet policy. Authenticate both the receiving host and the actual sending
-device, approve OS VPN permissions and device registration as required. Enable
-MagicDNS and tailnet HTTPS. Choose a nonsensitive host name **before** issuing
-a certificate: the full certificate hostname is published in public Certificate
-Transparency logs. This exposes name metadata, not the webhook body, and does
-not make the service public.
+V4 appends `/v4/check`, `/v4/sessions` and subsequent operation paths.
+A configured ingress base prefix is transport-only: strip it once before
+application routing. The signed canonical route starts at `/v4`; do not
+derive it from forwarded headers. Preserve canonical paths without queries,
+encoding aliases, duplicate/trailing slashes or dot components.
+See [V4 paths and authentication](webhook-v4.md).
 
-Start the receiver bound to `127.0.0.1:8787`. Inspect routes **before** changing
-Serve; never reset or overwrite existing services:
+## Tailscale Serve when private ingress is needed
+
+Obtain permission before installation, sign-in, device registration, HTTPS or
+tailnet policy changes. Authenticate both the host and actual sending device,
+approve OS VPN permissions, and enable MagicDNS/HTTPS as authorized.
+Choose a nonsensitive hostname before certificate issuance: its full name
+appears in public Certificate Transparency logs, though the body stays private.
+
+Inspect routes before changing Serve; never reset or overwrite another service:
 
 ```sh
 tailscale serve status
 ```
 
-If HTTPS 443 is free and authorized:
+If HTTPS 443 is unused and authorized:
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:8787
 tailscale serve status
 ```
 
-If occupied, choose an explicit free HTTPS port (for example 8443, only after
-checking it is unused), using `--https=8443` instead. If loopback 8787 is also
-occupied, choose a free receiver port in config, review/apply it offline and
-use that same backend port. Do not displace another listener.
+Otherwise choose a checked-free HTTPS port, such as 8443, using `--https=8443`.
+If the backend port is occupied, review/apply a free loopback receiver port
+offline and use the matching proxy target. Copy the **actual reported hostname
+and port**; never guess a URL or substitute a custom hostname without TLS setup.
 
-Use the **actual** HTTPS hostname and port reported by Serve, with the complete
-webhook path; this is a placeholder, not a URL to paste unchanged:
+Have the authorized administrator restrict the selected HTTPS port to intended
+identities/devices. Grants are additive: a narrow grant does not override broad
+rules. Review the entire effective policy. The backend stays loopback-only.
+**Never use Funnel, a public tunnel/bind or weaker URL validation as a fallback.**
+Serve is private; Funnel is public, and the last mode configured on a port
+determines exposure.
 
-```text
-https://<machine>.<tailnet>.ts.net:8443/webhooks/aurora
-```
+## Verify the intended path
 
-For default HTTPS use port 443 instead. Serve proxies to loopback HTTP.
-`--bg` persists Serve configuration across Tailscale restarts/reboots; it does
-**not** start or supervise the receiver. Have an authorized administrator
-restrict the selected HTTPS port to intended sending identities/devices.
-Grants are additive: a narrow rule does not override broad grants/ACLs. Review
-the entire effective policy. The backend port stays loopback-only.
+`GET /healthz` is health only. An authenticated empty `POST /v4/check` returns
+ready without session/replay/media writes or destination work. It does not
+qualify a phone or activate Business delivery. A 405 suggests method/route
+mismatch; a 401 on the correct route calls for checking credentials/proof,
+canonical target, exact body and timestamp, not disabling verification or
+blindly rotating the app key. Follow the [V4 error meanings](webhook-v4.md).
 
-`GET /healthz` is a health probe, not Aurora's delivery URL. Aurora sends
-`POST /webhooks/aurora`. A 405 suggests route/method mismatch: check the full
-hostname, port, path and method before credentials. A 401 on the correct POST
-calls for checking signing/bearer copies and timestamp freshness. Never guess
-another URL, regenerate the app key blindly or turn off protections.
+An accepted HTTPS DNS URL or loopback check is not actual Aurora/device/VPN
+proof. When authorized, test each intended sending platform on its actual VPN
+with Send test, then a deliberate fictional recording. Business qualification
+and activation remain separate controlled steps.
 
-**Never use Funnel as a fallback.** Serve is tailnet-private; Funnel exposes a
-service to the public internet. The last mode configured on a port determines
-its exposure. If private delivery fails, diagnose connectivity, do not make
-the receiver public or weaken Aurora's URL validation.
+## Availability and limits
 
-## Company Sync private ingress
+Keep the host awake, receiver supervised, VPN connected and node credentials
+valid. `--bg` persists Serve settings; it does not start/supervise the receiver
+or change power policy. macOS login/reboot behavior and Linux service behavior
+need deployment-specific validation; there is no universal unattended recipe.
+No service, account or power configuration is installed automatically.
 
-The [Company Sync routes](company-sync.md) use the literal loopback listener, not
-the consumer path or its HMAC. Negotiated manifest versions1/2/3 share the namespace
-`/v1/enterprise/`. Preserve the method, full path, `Authorization`, `Content-Type`,
-`x-aurora-chunk-sha256` and exact body; disable credential/body logging and body
-transformations. Allow a 1 MiB request body and enough time for a complete chunk
-and durable receipt; no request carries an entire long recording.
+Tailscale is encrypted private transport, **not offline delivery**. Packets may
+cross the internet or encrypted DERP relays. It is not a model sandbox or a
+promise that no third-party infrastructure is involved.
 
-For a real company, use the explicit Operations environment and independently
-verified upload public pins with the agreed private base URL. The public
-`enterprise_local_v1` profile is a separate synthetic lab; never point real
-Company Sync at its fixture keys. A local check does not qualify a phone,
-receiver-specific version qualification, audio resume or production destination.
+## Primary references
 
-## Availability and compatibility checks
-
-Keep the host awake, receiver supervised, tailnet connected and node credentials
-valid. A webhook can start work in a running service, not power on a sleeping
-computer. Linux `tailscaled` commonly runs as a system service. macOS GUI
-variants depend on login/session behavior; official macOS-variants and
-unattended guidance differ on daemon arrangements. Do not assume a universal
-supported pre-login recipe. Validate reboot/login behavior for your deployment.
-
-Aurora's validator permits HTTPS DNS names such as `*.ts.net` and rejects
-literal private/tailnet IPs. A user reported a successful manual app test after
-correcting the URL; the platform was not specified. This is not independently
-measured iOS/macOS coverage. Each intended app/device needs its own Send test
-on the intended VPN. A loopback signed check or accepted URL is not that proof.
-No public relay is part of this blueprint.
-
-## Primary sources
-
-- [Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) and
-  [Serve overview](https://tailscale.com/docs/features/tailscale-serve): commands,
-  private access, persistence, certificate provisioning and limitations.
-- [Funnel](https://tailscale.com/docs/features/tailscale-funnel): public exposure.
-- [MagicDNS](https://tailscale.com/docs/features/magicdns) and
-  [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates):
-  prerequisites and certificate-transparency disclosure.
-- [DERP](https://tailscale.com/docs/reference/derp-servers): encrypted relaying.
-- [Grants](https://tailscale.com/docs/reference/syntax/grants) and
-  [tailnet policy](https://tailscale.com/docs/features/tailnet-policy-file):
-  additive rules and administrative roles.
-- [Auth keys](https://tailscale.com/docs/features/access-control/auth-keys):
-  registration, expiry, device approval and Tailnet Lock.
+- [Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) and
+  [Funnel](https://tailscale.com/docs/features/tailscale-funnel).
+- [MagicDNS](https://tailscale.com/docs/features/magicdns),
+  [HTTPS and certificate transparency](https://tailscale.com/docs/how-to/set-up-https-certificates).
+- [Grants](https://tailscale.com/docs/reference/syntax/grants),
+  [tailnet policy](https://tailscale.com/docs/features/tailnet-policy-file),
+  [DERP](https://tailscale.com/docs/reference/derp-servers).
 - [Unattended operation](https://tailscale.com/docs/how-to/run-unattended) and
-  [macOS variants](https://tailscale.com/docs/concepts/macos-variants): deployment
-  caveats; verify current OS-specific support before installing a daemon.
+  [macOS variants](https://tailscale.com/docs/concepts/macos-variants).

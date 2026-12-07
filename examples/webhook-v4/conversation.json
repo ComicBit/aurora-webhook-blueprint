@@ -1,0 +1,76 @@
+{
+  "version": 4,
+  "event_id": "40000000-0000-4000-8000-000000000002",
+  "session_id": "30000000-0000-4000-8000-000000000002",
+  "revision": 1,
+  "recorded_at": "2026-12-01T10:00:00Z",
+  "duration_seconds": 120,
+  "languages": [
+    "en"
+  ],
+  "speaker_count": 2,
+  "speakers": {
+    "1": "Alex",
+    "2": "Sam"
+  },
+  "transcript": [
+    {
+      "start": 0.5,
+      "end": 12.35,
+      "speaker": 1,
+      "text": "Thanks for joining. Let's walk through the pilot before we connect the rest of the team.\nFirst, where should the meeting notes live?"
+    },
+    {
+      "start": 12.1,
+      "end": 35.8,
+      "speaker": 2,
+      "text": "On the private receiver we manage. The support team needs the summary and action items, but the engineering review also needs the transcript. We should keep those permissions explicit rather than sending everything to every tool."
+    },
+    {
+      "start": 36.2,
+      "end": 58.675,
+      "speaker": 1,
+      "text": "Agreed. We'll start with the inbox and a folder export. No model calls for this phase. If we decide to add an assistant later, we'll review the provider, the exact destination and which content it may receive."
+    },
+    {
+      "start": 59,
+      "end": 82.4,
+      "speaker": 2,
+      "text": "That works. I'd also like a clear retention decision. Deleting a meeting from a phone shouldn't silently erase the company's copy, and a database backup won't automatically include the separate audio files."
+    },
+    {
+      "start": 83.05,
+      "end": 104.7,
+      "speaker": 1,
+      "text": "Let's document that before the pilot. I'll prepare the receiver configuration and a fictional delivery check. Can you review the content permissions and nominate the people who will validate the results?"
+    },
+    {
+      "start": 105,
+      "end": 116.9,
+      "speaker": 2,
+      "text": "Yes. I'll send the review list. We'll confirm the selected destination in the app before any real meeting is sent."
+    },
+    {
+      "start": 117.1,
+      "end": 118.25,
+      "speaker": null,
+      "text": "Thank you."
+    }
+  ],
+  "notes": {
+    "title": "Private meeting inbox pilot",
+    "summary": "The team agreed to start with a private inbox and folder export, without model processing.\n\nBefore real meetings are sent, they will review content permissions, retention, backups and the selected app destination.",
+    "action_items": [
+      {
+        "id": 1,
+        "text": "Prepare the receiver configuration and fictional delivery check.",
+        "completed": false
+      },
+      {
+        "id": 2,
+        "text": "Review content permissions and nominate pilot reviewers.",
+        "completed": false
+      }
+    ]
+  }
+}

@@ -51,12 +51,18 @@ pub(crate) struct Settings {
     pub(crate) auth_mode: AuthMode,
     #[serde(deserialize_with = "wire::features_object")]
     pub(crate) features: Features,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) consumer_destinations: bool,
     #[serde(default)]
     pub(crate) retention_seconds: Option<i64>,
     #[serde(default = "upload_ttl")]
     pub(crate) upload_ttl_seconds: i64,
     #[serde(default = "artifact_limit")]
     pub(crate) max_artifact_bytes: u64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 fn upload_ttl() -> i64 {
@@ -84,8 +90,13 @@ impl Settings {
                 "Consumer V4 requires its own inbox and cannot enable audio or business sales"
             ),
             AuthMode::Operations => ensure!(
-                config.enterprise().is_some(),
-                "Operations V4 requires explicitly pinned Enterprise identity"
+                config.enterprise().is_some()
+                    && !self.consumer_destinations
+                    && !config
+                        .destinations
+                        .iter()
+                        .any(|destination| destination.enabled),
+                "Operations V4 requires pinned Enterprise identity and forbids destination routing"
             ),
         }
         Ok(())

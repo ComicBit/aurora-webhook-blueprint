@@ -1,0 +1,2427 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Aurora current webhook API",
+    "version": "4",
+    "description": "The sole current public webhook structure. JSON bodies, headers, receipts and decoded proof shapes reference webhook.schema.json; no alternate public schema versions. Source publication does not deploy, qualify or activate an inbox. Authentication mode is fixed per inbox: Consumer HMAC (independently configured optional bearer) OR Operations pinned Ed25519 proof. Security alternatives below describe configuration choices, NEVER verifier fallback or client-selected modes. All routes require exact canonical paths: no query/fragment/percent encoding/duplicate slash/trailing slash/dot components. The signed route begins /v4 after an explicitly configured ingress prefix is stripped once. Do not infer prefixes from forwarded headers. Every request rejects duplicate header fields and any Content-Encoding. Empty operations require absent Content-Type; other requests require their declared media type, case-insensitive with ordinary parameters allowed. All raw bodies are <=1048576 bytes, body timeout 15 seconds. Admission/storage limits, feature permissions and all stateful validation remain authoritative in the receiver. No recording DELETE, payload GET or audio download route exists. All content is synthetic in linked examples."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Receiver application base; configure any external ingress prefix explicitly."
+    }
+  ],
+  "paths": {
+    "/v4/check": {
+      "post": {
+        "operationId": "check",
+        "summary": "Authenticated no-write receiver check",
+        "description": "Distinct CHECK proof only; DATA cannot authorize check and CHECK cannot authorize data. Consumer uses the same V4 HMAC verifier. No content/session/replay reservation writes. Response describes current configuration, not activation or permission to send. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated no-write check.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/CheckReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          }
+        },
+        "x-aurora-empty-body": true,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsCheckClaims"
+            }
+          }
+        }
+      }
+    },
+    "/v4/sessions": {
+      "post": {
+        "operationId": "createSession",
+        "summary": "Create initial recording",
+        "description": "Required revision 1. Optional content remains omitted when unavailable/disabled. A later initial creation can bind an existing authenticated audio-only shell. No replacement POST for an existing recording.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/SessionCreate"
+              },
+              "examples": {
+                "compactParity": {
+                  "summary": "Readable form of the frozen compact parity recording",
+                  "externalValue": "../examples/webhook-v4/session.json"
+                },
+                "conversation": {
+                  "summary": "Fuller synthetic recording; same current wire structure",
+                  "externalValue": "../examples/webhook-v4/conversation.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/transcript": {
+      "put": {
+        "operationId": "replaceTranscript",
+        "summary": "Replace transcript atomically",
+        "description": "Never append. Omitted registry/count/languages retain stored values. Result must satisfy timing/order and speaker-union constraints. Metadata revision must be the next session revision.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/TranscriptReplace"
+              },
+              "examples": {
+                "replacement": {
+                  "summary": "Full replacement with overlapping rows",
+                  "externalValue": "../examples/webhook-v4/transcript-replacement.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/speakers/{speaker}": {
+      "patch": {
+        "operationId": "renameSpeaker",
+        "summary": "Rename a known or assigned recording-local speaker",
+        "description": "Requires a registered speaker or an ID assigned in the current transcript. Never infer identity from authentication.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/SpeakerId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/SpeakerRename"
+              },
+              "examples": {
+                "rename": {
+                  "summary": "Exact supplied speaker label",
+                  "externalValue": "../examples/webhook-v4/speaker-rename.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/notes": {
+      "patch": {
+        "operationId": "patchNotes",
+        "summary": "Update or explicitly clear title/summary",
+        "description": "At least one title/summary field; explicit null clears. No action items on this route.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/NotesPatch"
+              },
+              "examples": {
+                "notes": {
+                  "summary": "Synthetic notes update",
+                  "externalValue": "../examples/webhook-v4/notes-update.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/notes/action-items": {
+      "post": {
+        "operationId": "addAction",
+        "summary": "Add an action item with a never-recycled ID",
+        "description": "ID must be greater than the session prior maximum, including deleted IDs.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/ActionAdd"
+              },
+              "examples": {
+                "add": {
+                  "summary": "Add a synthetic action",
+                  "externalValue": "../examples/webhook-v4/action-add.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/notes/action-items/{item}": {
+      "patch": {
+        "operationId": "patchAction",
+        "summary": "Edit an existing action item",
+        "description": "At least one text/completed field, never null.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/ActionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/ActionPatch"
+              },
+              "examples": {
+                "toggle": {
+                  "summary": "Change completed state",
+                  "externalValue": "../examples/webhook-v4/action-toggle.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      },
+      "delete": {
+        "operationId": "removeAction",
+        "summary": "Remove an existing action item",
+        "description": "Signed JSON body is mandatory. Does not remove the recording or permit action ID reuse.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/ActionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/ActionRemove"
+              },
+              "examples": {
+                "remove": {
+                  "summary": "Signed DELETE JSON body",
+                  "externalValue": "../examples/webhook-v4/action-remove.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/extensions/business.sales": {
+      "patch": {
+        "operationId": "patchSale",
+        "summary": "Update or explicitly remove a business sale",
+        "description": "Operations only with business.sales permission and receiver opt-in; Consumer rejects this feature. Scalars are omitted to retain, paired nulls clear amount/currency, triple null removes the sale. Resulting retained sale must remain valid; no implicit defaults or clearing.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact original metadata receipt on retry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New metadata event after durable commit.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/SalesPatch"
+              },
+              "examples": {
+                "update": {
+                  "summary": "Completed sale with decimal amount",
+                  "externalValue": "../examples/webhook-v4/sales-update.json"
+                },
+                "clear": {
+                  "summary": "Remove an answered sale using all three nulls",
+                  "externalValue": "../examples/webhook-v4/sales-clear.json"
+                }
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      }
+    },
+    "/v4/sessions/{session}/audio": {
+      "post": {
+        "operationId": "initializeAudio",
+        "summary": "Initialize immutable audio artifact",
+        "description": "Operations only with recording.audio permission and explicit receiver opt-in; Consumer audio is disabled. May precede initial metadata. Auth event identity equals artifact_id. Descriptor is immutable; exact descriptor retry is idempotent and never restarts expired upload.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Durable current audio receipt; exact retries do not reset expiry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New immutable audio descriptor and bounded upload reservation.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/AudioInit"
+              }
+            }
+          },
+          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
+        }
+      },
+      "get": {
+        "operationId": "audioStatus",
+        "summary": "Read durable contiguous audio upload status",
+        "description": "Operations audio only. Proof event_id must equal the stored artifact_id before any descriptor/offset disclosure. Returns no audio content. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Durable current audio receipt; exact retries do not reset expiry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": true,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        }
+      }
+    },
+    "/v4/sessions/{session}/audio/chunks/{index}": {
+      "put": {
+        "operationId": "uploadAudioChunk",
+        "summary": "Upload next contiguous immutable audio chunk",
+        "description": "Operations audio only. Fixed 1048576-byte chunks except the exact final remainder. Exact canonical Content-Range and raw chunk SHA256 required. Proof binds method/path/raw digest and stored artifact_id. Ahead-of-offset index conflicts; exact previously committed bytes succeed after byte comparison. Chunk headers are forbidden on all other routes.",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/ChunkIndex"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          },
+          {
+            "$ref": "#/components/parameters/ContentRange"
+          },
+          {
+            "$ref": "#/components/parameters/ChunkSha256"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Durable current audio receipt; exact retries do not reset expiry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": false,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "./webhook.schema.json#/$defs/AudioChunk"
+              }
+            }
+          },
+          "description": "Nonempty raw octets, <=1 MiB."
+        }
+      }
+    },
+    "/v4/sessions/{session}/audio/complete": {
+      "post": {
+        "operationId": "completeAudio",
+        "summary": "Verify and durably publish complete audio",
+        "description": "Operations audio only. Succeeds only after exact declared length, complete SHA256 verification and durable publication; idempotent after completion. No metadata revision changes. Incomplete upload is 409, hash mismatch 422, expired upload 410; expiry is terminal. The body must contain zero bytes, and Content-Type must be absent (not JSON null, {}, or an empty string).",
+        "security": [
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": []
+          },
+          {
+            "ConsumerId": [],
+            "ConsumerTimestamp": [],
+            "ConsumerSignature": [],
+            "ConsumerBearer": []
+          },
+          {
+            "OperationsProof": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookId"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/WebhookSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Durable current audio receipt; exact retries do not reset expiry.",
+            "headers": {
+              "Cache-Control": {
+                "description": "All responses prohibit caching.",
+                "schema": {
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "const": "nosniff"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "507": {
+            "$ref": "#/components/responses/Error507"
+          }
+        },
+        "x-aurora-empty-body": true,
+        "x-aurora-auth-modes": {
+          "consumer": {
+            "requiredHeaders": [
+              "webhook-id",
+              "webhook-timestamp",
+              "webhook-signature"
+            ],
+            "optionalConfiguredBearer": true
+          },
+          "operations": {
+            "requiredHeaders": [
+              "Authorization"
+            ],
+            "claims": {
+              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ConsumerId": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "webhook-id",
+        "description": "Consumer only, canonical lowercase non-nil UUID. Must match event_id (metadata) or stored artifact_id (audio where separately enabled). Any canonical UUID for check."
+      },
+      "ConsumerTimestamp": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "webhook-timestamp",
+        "description": "Consumer only, canonical nonnegative integer Unix seconds; within 300 seconds."
+      },
+      "ConsumerSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "webhook-signature",
+        "description": "Consumer only. HMAC-SHA256 standard Base64 entry v4,<signature>; at most eight entries, no v1 accepted. UTF-8 preimage with LF separators and NO terminal LF: aurora-webhook-v4\\n{UPPERCASE_METHOD}\\n{CANONICAL_ROUTE}\\n{LOWERCASE_RAW_SHA256}\\n{WEBHOOK_ID}\\n{WEBHOOK_TIMESTAMP}. Use the configured private HMAC key; schema validates shape, never authenticity."
+      },
+      "ConsumerBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Consumer only: configured optional opaque bearer is independently mandatory when set, compared constant-time; not a JWT and never a fallback for HMAC failure."
+      },
+      "OperationsProof": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Ed25519 JWT",
+        "description": "Operations only, <=8192-byte compact JWT, pinned issuer/audience/environment/org/receiver/kid and EdDSA signature; strict protected typ aurora-upload+jwt (local synthetic profile has aurora-upload-local+jwt). Strict distinct CHECK or DATA decoded claims reference the shared schema. Validity <=300 seconds; exact raw body digest, method, path and identities are bound. DATA requires server-resolved approved binding_sha256 and all six explicit feature booleans; feature grants/disclosure, current receiver opt-in, replay and owner state are enforced. No JWT/HMAC fallback. Audio uses artifact_id as event_id for every operation."
+      }
+    },
+    "parameters": {
+      "SessionId": {
+        "name": "session",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/Uuid"
+        }
+      },
+      "SpeakerId": {
+        "name": "speaker",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/PathId"
+        }
+      },
+      "ActionId": {
+        "name": "item",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/PathId"
+        }
+      },
+      "ChunkIndex": {
+        "name": "index",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/ChunkIndex"
+        }
+      },
+      "WebhookId": {
+        "name": "webhook-id",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/Uuid"
+        },
+        "description": "Required in Consumer mode only. Metadata equals body event_id; audio equals stored artifact_id; check accepts any canonical UUID. Never body-derived person identity."
+      },
+      "WebhookTimestamp": {
+        "name": "webhook-timestamp",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/WebhookTimestamp"
+        },
+        "description": "Required in Consumer mode only; 300-second freshness."
+      },
+      "WebhookSignature": {
+        "name": "webhook-signature",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/WebhookSignature"
+        },
+        "description": "Required in Consumer mode only. HMAC-SHA256 raw-byte binding; see security scheme."
+      },
+      "ContentRange": {
+        "name": "Content-Range",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/ContentRange"
+        }
+      },
+      "ChunkSha256": {
+        "name": "X-Aurora-Chunk-SHA256",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "$ref": "./webhook.schema.json#/$defs/Sha256"
+        },
+        "description": "SHA256 of exact raw chunk octets, lowercase hex."
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Invalid exact route, duplicate header, body/schema or range.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error400"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Missing/invalid configured authentication, proof or request identity.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error401"
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "Known content feature is not permitted by signed and configured permissions.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error403"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Session, artifact, action item or known/assigned speaker does not exist.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error404"
+            }
+          }
+        }
+      },
+      "Error408": {
+        "description": "Body read exceeded 15 seconds.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error408"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Revision/replay/ownership/immutable descriptor/chunk conflict, or incomplete audio.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error409"
+            }
+          }
+        }
+      },
+      "Error410": {
+        "description": "Explicitly expired/erased retained metadata or terminal expired audio.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error410"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Raw request exceeds 1 MiB or artifact exceeds configured maximum.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error413"
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "Content-Encoding is present or request media type is unsupported.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error415"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "Raw body/chunk or completed artifact SHA256 mismatch.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error422"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "Admission queue/concurrency is busy. Retry-After is 1 second.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          },
+          "Retry-After": {
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error429"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Storage worker/persistence is unavailable.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error503"
+            }
+          }
+        }
+      },
+      "Error507": {
+        "description": "Storage capacity/headroom exhausted; retained content is not silently deleted.",
+        "headers": {
+          "Cache-Control": {
+            "description": "All responses prohibit caching.",
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Content-Type-Options": {
+            "schema": {
+              "const": "nosniff"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "./webhook.schema.json#/$defs/Error507"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SessionCreate": {
+        "$ref": "./webhook.schema.json#/$defs/SessionCreate"
+      },
+      "TranscriptReplace": {
+        "$ref": "./webhook.schema.json#/$defs/TranscriptReplace"
+      },
+      "SpeakerRename": {
+        "$ref": "./webhook.schema.json#/$defs/SpeakerRename"
+      },
+      "NotesPatch": {
+        "$ref": "./webhook.schema.json#/$defs/NotesPatch"
+      },
+      "ActionAdd": {
+        "$ref": "./webhook.schema.json#/$defs/ActionAdd"
+      },
+      "ActionPatch": {
+        "$ref": "./webhook.schema.json#/$defs/ActionPatch"
+      },
+      "ActionRemove": {
+        "$ref": "./webhook.schema.json#/$defs/ActionRemove"
+      },
+      "SalesPatch": {
+        "$ref": "./webhook.schema.json#/$defs/SalesPatch"
+      },
+      "AudioInit": {
+        "$ref": "./webhook.schema.json#/$defs/AudioInit"
+      },
+      "AudioChunk": {
+        "$ref": "./webhook.schema.json#/$defs/AudioChunk"
+      },
+      "MetadataReceipt": {
+        "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
+      },
+      "AudioReceipt": {
+        "$ref": "./webhook.schema.json#/$defs/AudioReceipt"
+      },
+      "CheckReceipt": {
+        "$ref": "./webhook.schema.json#/$defs/CheckReceipt"
+      },
+      "Error": {
+        "$ref": "./webhook.schema.json#/$defs/Error"
+      },
+      "ConsumerHeaders": {
+        "$ref": "./webhook.schema.json#/$defs/ConsumerHeaders"
+      },
+      "OperationsProtectedHeader": {
+        "$ref": "./webhook.schema.json#/$defs/OperationsProtectedHeader"
+      },
+      "OperationsCheckClaims": {
+        "$ref": "./webhook.schema.json#/$defs/OperationsCheckClaims"
+      },
+      "OperationsDataClaims": {
+        "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
+      },
+      "OperationsAuthorization": {
+        "$ref": "./webhook.schema.json#/$defs/OperationsAuthorization"
+      },
+      "Features": {
+        "$ref": "./webhook.schema.json#/$defs/Features"
+      }
+    }
+  },
+  "x-aurora-request-rules": {
+    "maximumRawBodyBytes": 1048576,
+    "bodyTimeoutSeconds": 15,
+    "contentEncoding": "forbidden",
+    "duplicateHeaders": "forbidden",
+    "chunkHeaders": "required for uploadAudioChunk, forbidden elsewhere",
+    "emptyBodyContentType": "must be absent",
+    "integerAndDecimalLexemes": "validated by source parser; JSON Schema describes mathematical values only"
+  },
+  "x-aurora-retention": "Completed metadata/audio have null expiry and permanent retention by default. Explicit owner finite retention is separate from bounded partial-upload TTL. Retries/edits never renew retained content deadlines. No provider, deployment, runtime activation or history migration action is authorized by this specification."
+}

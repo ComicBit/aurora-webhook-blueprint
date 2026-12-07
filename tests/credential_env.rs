@@ -16,7 +16,7 @@ use std::{
 };
 
 const EVENT_ID: &str = "evt_00000000-0000-4000-8000-000000000001";
-const BODY: &str = include_str!("../fixtures/meeting.completed.json");
+const BODY: &str = include_str!("fixtures/drain/meeting.json");
 const FILE_TOKEN: &str = "file-bearer-token-for-isolated-tests-0001";
 const PROCESS_TOKEN: &str = "process-bearer-token-for-isolated-tests-02";
 

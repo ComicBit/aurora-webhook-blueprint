@@ -29,6 +29,7 @@ pub struct DeliveryJob {
     pub event_id: String,
     pub destination: crate::config::Destination,
     pub body: bytes::Bytes,
+    pub(crate) verified_context: Option<serde_json::Value>,
     pub expires_at: i64,
 }
 

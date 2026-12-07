@@ -6,9 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine;
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{
     fs::File,
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -487,11 +485,11 @@ impl Store {
             && records.saturating_add(events) <= u64::from(config.max_records)
             && queued.saturating_add(pending) <= u64::from(config.max_pending))
     }
-    fn delivery_charge(destination: &Destination) -> Result<u64> {
+    pub(crate) fn delivery_charge(destination: &Destination) -> Result<u64> {
         Ok(RECORD_CHARGE + MAX_RESULT as u64 + serde_json::to_string(destination)?.len() as u64)
     }
-    fn add_delivery(
-        tx: &Transaction<'_>,
+    pub(crate) fn add_delivery(
+        tx: &Connection,
         receipt: &str,
         destination: &Destination,
         generation: i64,
@@ -591,8 +589,18 @@ impl Store {
             if !destination.enabled || busy_destinations.contains(&destination.id) {
                 continue;
             }
-            let row: Option<(String,String,String,Vec<u8>,i64)>=tx.query_row("SELECT d.delivery_id,e.receipt_id,e.event_id,e.raw,e.expires_at FROM deliveries d JOIN events e USING(receipt_id) WHERE d.state='pending' AND d.due_at<=?1 AND d.destination_id=?2 AND d.destination_revision=?3 AND e.raw IS NOT NULL AND e.expires_at>?1 AND e.test=0 AND NOT EXISTS(SELECT 1 FROM deliveries r WHERE r.destination_id=d.destination_id AND r.state='running') ORDER BY d.due_at,e.sequence,d.generation LIMIT 1",params![at,destination.id,destination.revision()?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+            let row: Option<(String,String,String,Vec<u8>,i64)>=tx.query_row("SELECT d.delivery_id,e.receipt_id,e.event_id,e.raw,e.expires_at FROM deliveries d JOIN events e USING(receipt_id) WHERE d.state='pending' AND d.due_at<=?1 AND d.destination_id=?2 AND d.destination_revision=?3 AND e.raw IS NOT NULL AND e.expires_at>?1 AND e.test=0 AND (?4 OR e.receipt_id NOT GLOB 'v4:*') AND NOT EXISTS(SELECT 1 FROM deliveries r WHERE r.destination_id=d.destination_id AND r.state='running') ORDER BY d.due_at,e.sequence,d.generation LIMIT 1",params![at,destination.id,destination.revision()?,self.config.v4_destinations_enabled()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
             if let Some((delivery_id, receipt_id, event_id, body, expires_at)) = row {
+                let verified_context =
+                    crate::enterprise_store::v4::delivery_context(&tx, &receipt_id)?;
+                let event_id = if verified_context.is_some() {
+                    event_id
+                        .strip_prefix("v4:")
+                        .context("invalid V4 receipt identity")?
+                        .to_owned()
+                } else {
+                    event_id
+                };
                 let attempt_id = id();
                 tx.execute("UPDATE deliveries SET state='running',submission_state='in_flight',attempt_id=?2,attempts=attempts+1,code=NULL WHERE delivery_id=?1",params![delivery_id,attempt_id])?;
                 selected = Some(DeliveryJob {
@@ -602,6 +610,7 @@ impl Store {
                     event_id,
                     destination: destination.clone(),
                     body: body.into(),
+                    verified_context,
                     expires_at,
                 });
                 next_cursor = (index + 1) % self.config.destinations.len();
@@ -815,6 +824,11 @@ impl Store {
         let row: Option<(String,String,String,String,bool)>=tx.query_row("SELECT d.receipt_id,d.destination_id,d.destination_revision,d.state,e.raw IS NOT NULL AND e.expires_at>?2 AND e.test=0 FROM deliveries d JOIN events e USING(receipt_id) WHERE d.delivery_id=?1",params![delivery_id,at],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
         let (receipt, destination_id, revision, state, retained) =
             row.context("delivery not found")?;
+        let is_v4 = receipt.starts_with("v4:");
+        ensure!(
+            !is_v4 || self.config.v4_destinations_enabled(),
+            "V4 destination routing is disabled"
+        );
         ensure!(
             retained,
             "delivery payload is unavailable or is a test event"
@@ -902,7 +916,7 @@ impl Store {
         // Choose the latest receipt in the requested range before checking availability.
         // A newer unavailable revision must not resurrect an older revision implicitly.
         {
-            let mut stmt=tx.prepare("SELECT e.receipt_id,e.event_id,e.digest,e.expires_at,e.raw IS NOT NULL AND e.expires_at>?3 AND e.disposition!='deleted',EXISTS(SELECT 1 FROM deliveries d WHERE d.receipt_id=e.receipt_id AND d.destination_id=?4 AND d.generation=0) FROM events e WHERE e.received_at>=?1 AND e.received_at<?2 AND e.test=0 AND (?5 OR e.meeting_id IS NULL OR NOT EXISTS(SELECT 1 FROM events n WHERE n.meeting_id=e.meeting_id AND n.test=0 AND n.received_at>=?1 AND n.received_at<?2 AND (n.received_at>e.received_at OR (n.received_at=e.received_at AND n.sequence>e.sequence)))) ORDER BY e.sequence")?;
+            let mut stmt=tx.prepare("SELECT e.receipt_id,e.event_id,e.digest,e.expires_at,e.raw IS NOT NULL AND e.expires_at>?3 AND e.disposition!='deleted',EXISTS(SELECT 1 FROM deliveries d WHERE d.receipt_id=e.receipt_id AND d.destination_id=?4 AND d.generation=0) FROM events e WHERE e.receipt_id NOT GLOB 'v4:*' AND e.received_at>=?1 AND e.received_at<?2 AND e.test=0 AND (?5 OR e.meeting_id IS NULL OR NOT EXISTS(SELECT 1 FROM events n WHERE n.receipt_id NOT GLOB 'v4:*' AND n.meeting_id=e.meeting_id AND n.test=0 AND n.received_at>=?1 AND n.received_at<?2 AND (n.received_at>e.received_at OR (n.received_at=e.received_at AND n.sequence>e.sequence)))) ORDER BY e.sequence")?;
             let mut rows = stmt.query(params![start, end, at, dest_id, all_revisions])?;
             while let Some(row) = rows.next()? {
                 let available: bool = row.get(4)?;
@@ -999,6 +1013,10 @@ impl Store {
         }
         let mut selected = Vec::new();
         for selection in &plan.events {
+            ensure!(
+                !selection.receipt_id.starts_with("v4:"),
+                "V4 metadata requires per-event routing, not legacy backfill"
+            );
             let matches: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE receipt_id=?1 AND event_id=?2 AND digest=?3 AND expires_at=?4 AND expires_at>?5 AND raw IS NOT NULL AND test=0 AND disposition!='deleted')",params![selection.receipt_id,selection.event_id,selection.digest,selection.expires_at,at],|r|r.get(0))?;
             ensure!(matches, "preview payload identity or availability changed");
             let exists: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE receipt_id=?1 AND destination_id=?2 AND generation=0)",params![selection.receipt_id,plan.destination_id],|r|r.get(0))?;
@@ -1618,7 +1636,7 @@ mod tests {
     fn legacy_import_preserves_exact_payload_and_deadline_without_outbound_jobs() {
         let inbox = Inbox::new(1);
         let mut store = inbox.open();
-        let body = include_bytes!("../fixtures/meeting.completed.json").to_vec();
+        let body = include_bytes!("../tests/fixtures/drain/meeting.json").to_vec();
         let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let event_id = parsed["id"].as_str().unwrap().to_string();
         let row = LegacyRecord {

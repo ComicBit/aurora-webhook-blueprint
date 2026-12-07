@@ -1,27 +1,32 @@
-# Aurora Webhook V4
+# Recording payload and API
 
-One recording format, one set of paths, two explicitly configured authentication modes.
-Consumer uses its existing private signing credentials; Business uses pinned Operations
-proofs and per-field disclosures. Neither mode falls back to the other.
+Aurora uses one recording format for personal and company integrations.
+Personal delivery uses private signing credentials; company delivery uses pinned
+Operations proofs and per-field permissions. Neither mode falls back to the other.
 
-This is **source support, not a live rollout**. V4 is opt-in. Building or publishing
-this repository does not enable a native sender, activate an Operations receiver,
-change a private ingress, or prove a phone delivery. Old tagged receiver binaries do
-not provide V4. The legacy [Consumer V1](payload.md) and [Company Sync V1–V3](company-sync.md)
-paths remain available for draining their original pending deliveries.
+Use the **[JSON Schema](../schema/webhook.schema.json)** for request and receipt
+shapes, and the **[OpenAPI specification](../schema/openapi.json)** for routes,
+headers and responses. The receiver also enforces exact raw-byte, authorization
+and stateful revision rules that JSON Schema cannot express.
+
+Start from [current source](getting-started.md). Receiver setup, a compatible app
+installation, authenticated company qualification and activation are separate;
+publishing this source does not complete any live rollout.
 
 ## See the payload first
 
-Open the [formatted initial recording](../examples/webhook-v4/session.json).
-It contains three transcript rows, an overlap, a newline, a known recording-local
-speaker and an unknown speaker. The dialogue, names, IDs and values are synthetic.
-It is not a reconstruction of a private recording or a captured V4 upload.
-The [compact conformance fixture](../fixtures/webhook-v4/session.json) has the same
-values, but different whitespace. Sign/hash the exact bytes you actually send.
+Open the **[full conversation with notes](../examples/webhook-v4/conversation.json)**:
+multiple speakers, overlapping rows, a multiline transcript, title, summary and
+action items. The [small initial request](../examples/webhook-v4/session.json)
+also includes an unknown speaker and preserved whitespace.
+Dialogue, names, IDs, capture times and values are synthetic, not a reconstruction
+of a private recording. The [compact conformance fixture](../fixtures/webhook-v4/session.json)
+matches the small request's values. Formatting changes bytes: sign/hash the exact
+file you send, never a later pretty-print.
 
 An initial recording does not wait for generated notes. If notes arrive later,
-send the [notes update](../examples/webhook-v4/notes-update.json) as revision2.
-The other examples form an ordered continuation:
+send the [notes update](../examples/webhook-v4/notes-update.json) as revision 2.
+The small request and following examples form an ordered continuation:
 
 | Revision | Method and path suffix after `/v4/sessions/{session_id}` | Example |
 | --- | --- | --- |
@@ -170,14 +175,13 @@ explicit owner erasure decision; partial expiry is not authority to recycle them
 
 ## Authentication and the database user
 
-V4 is configured for **one** auth mode per inbox. The receiver does not try a
-Consumer HMAC after a failed Operations proof, or infer authority from a bearer
-shape, manifest, transcript speaker or company invitation requester.
+Configure **one** authentication mode per inbox. The receiver never tries a
+personal HMAC after a failed Operations proof or infers authority from a bearer
+shape, transcript speaker or company invitation requester.
 
-Consumer keeps the existing app signing key and optional independently configured
-bearer. Existing webhook headers are used, but only a `v4,<base64-signature>` entry
-is accepted on V4. HMAC-SHA256 covers this exact UTF8 string (LF between fields,
-no terminal LF):
+Personal delivery uses the app's signing key and optional independently configured
+bearer. Headers carry a `v4,<base64-signature>` entry. HMAC-SHA256 covers this exact
+UTF-8 string (LF between fields, no terminal LF):
 
 ```text
 aurora-webhook-v4
@@ -188,10 +192,10 @@ WEBHOOK_ID
 WEBHOOK_TIMESTAMP
 ```
 
-Metadata webhook-id equals its event UUID. Timestamp is canonical nonnegative
-integer seconds with300s freshness. The old `v1` preimage is accepted only on its
-old route, never as V4 fallback. A Consumer credential proves credential possession,
-not an employee UUID; its local receiver owner is not relabelled as a named user.
+Metadata `webhook-id` equals its event UUID. Timestamp is canonical nonnegative
+integer seconds with 300-second freshness. Other signature preimages are not
+accepted. A personal credential proves credential possession, not an employee
+UUID; its receiver owner is not relabelled as a named user.
 
 Business uses pinned Ed25519 Operations DATA claims `v:2,contract_version:4`,
 existing environment-specific `typ`/issuer/audience, exact org/receiver/user/session/event,
@@ -243,28 +247,40 @@ configuration (the six choices are explicit, not inferred):
 }
 ```
 
-Consumer needs its own inbox; Business selects `auth_mode:"operations"` and keeps
-its independently authenticated `enterprise_operations_v1` public pins and identity.
-V4 does not rename that legacy trust configuration or accept lab keys as company keys.
-Review `plan`, back up, stop the receiver, then explicitly `apply --approve` for the
-schema4 upgrade. `serve` never silently migrates or adopts an unapproved configuration.
-The global logical/free-space/record/concurrency limits still apply. Admission refuses
-full storage rather than silently deleting permanently retained meetings.
+Personal use needs its own inbox. For company use, select `auth_mode:"operations"`
+and obtain the exact organization/receiver and environment-specific public
+verification pins from your Operations administrator through an authenticated
+channel. Independently compare each decoded raw Ed25519 key's SHA-256 fingerprint.
+Keep issuer private keys and identity-provider tokens off the receiver.
+
+The public-pin configuration property is named `enterprise_operations_v1`; it
+names the trust profile, **not an alternate payload format**. Its `environment`
+must be explicit (`staging` or separately approved `production`), and `settings`
+contains `org_id`, `receiver_id`, `public_keys` and bounded transfer/retention
+limits. Never use public test keys or promote a personal/staging inbox to
+production. Use a fresh, separately approved private inbox for each trust boundary.
+Company configs require `consumer_enabled:false`, `destinations:[]` and
+`webhook_v4.consumer_destinations:false`.
+
+Review `plan`, back up, stop the receiver, then explicitly `apply --approve` for
+the storage upgrade. `serve` never silently migrates or adopts an unapproved
+configuration. Full storage is refused rather than silently deleting permanent
+recordings. Changing a config file alone does not activate it.
 
 An authenticated **empty POST `/v4/check`** returns only
 `{version:4,state:"ready",auth_mode,binding_sha256,chunk_size:1048576}` and performs
-no session, replay or media write. Operations CHECK is a distinct sole-check claim
-shape: no user/session/event/features/binding. It cannot authorize DATA and DATA
-cannot authorize CHECK. Healthz or legacy check says nothing about V4 support.
+no session, replay, media or destination write. Operations CHECK is a distinct
+sole-check shape: no user/session/event/features/binding. It cannot authorize DATA,
+and DATA cannot authorize CHECK. An unauthenticated health check is not qualification.
 
 Operations qualification observes the exact deployment-controlled allowlisted
 URL/environment/org/receiver, refuses redirects, and stores the returned binding
 with the exact settings revision. An owner-entered URL or app-reported success is
 not qualification. **Qualification is not activation.** Activation additionally
-requires reviewed legacy-drained/migrated evidence. Only an activated exact tuple
-can advertise4 to a native policy request with `X-Aurora-Webhook-Version:4`.
-Legacy version headers cannot select4; after activation old grants stop for that
-receiver, so drain/migration must happen first.
+requires reviewed settlement of any previously queued deliveries. Only an activated
+exact tuple can advertise the current protocol to a native policy request with
+`X-Aurora-Webhook-Version:4`. After activation, superseded grants stop for that
+receiver, so queued deliveries must be settled first.
 
 The binding digest is domain-separated SHA256 over deterministic nonsecret approved
 V4 features/retention/limits and pinned trust/receiver identity, not credentials,
@@ -273,13 +289,12 @@ proof must match the receiver's current approved binding before any data receipt
 Changing URL, identity, features, contract or trust/settings requires requalification
 and separate reactivation. Source publication alone does neither.
 
-## Retention, export and legacy preservation
+## Retention and export
 
-Completed V4 metadata and audio are **permanent by default** (`retention_seconds:null`).
-The old Consumer seven-day default and finite legacy Enterprise settings do not
-silently apply to V4. A receiver owner may explicitly approve finite V4 retention.
-Its completion deadline is frozen, not renewed by retries/edits. Partial audio has
-its own bounded upload TTL; partial cleanup does not erase the metadata snapshot.
+Completed metadata and audio are **permanent by default** (`retention_seconds:null`).
+A receiver owner may explicitly approve finite retention. Its completion deadline
+is frozen, not renewed by retries or edits. Partial audio has its own bounded
+upload TTL; partial cleanup does not erase the metadata snapshot.
 
 Receiver-owner offline commands `v4-export SESSION --output NEW_DIRECTORY` and
 `v4-delete SESSION --approve` use the existing owner lock. Export distinguishes
@@ -288,18 +303,25 @@ media. Deletion erases managed content, not external copies or protected backups
 There is **no client recording DELETE route**: deleting a meeting on a phone does
 not delete the receiver's copy. Action-item DELETE removes only that item.
 
-A schema upgrade preserves old tables/bytes/media references; it does not stop the
-old retention scheduler. Before a cutover that claims historical preservation,
-separately approve a protected capture of still-retained legacy history **including
-media**, plus an explicit receiver-owner hold/archive decision. Existing `backup`
-is SQLite-only, not an audio archive. No content already expired can be recovered
-by selecting V4 permanence. Keep pending old requests on their exact old routes
-and bytes until settled; never auto-reencode an old body as4 or reset its IDs.
+For an existing inbox, an upgrade preserves stored tables and media references;
+it does not suspend previously configured expiry. Before changing senders,
+separately approve a protected capture of still-retained content **including
+media**, plus an explicit hold/archive decision. `backup` copies SQLite only,
+not audio. Already expired content cannot be recovered by choosing permanence.
+Never rewrite or replay queued requests to make them fit a different format.
 
-Legacy folder/agent destination processing remains on the legacy inbox workflow.
-V4 intake retains the recording for explicit owner export; it does not silently
-share it with an old downstream provider/destination. Inference and any external
-processing need separate content and authority approval.
+## Optional personal folder and agent delivery
+
+By default, intake creates no downstream work. Set
+`webhook_v4.consumer_destinations:true` only after approving the enabled
+`destinations` and their content/provider/target authority; see the
+[destination guide](agents.md). Company mode refuses this option and enabled
+personal destinations.
+
+Each accepted metadata operation routes only its own original request fields,
+not an accumulated snapshot that could reveal earlier content. Exact retries
+do not enqueue again. An authenticated connection check never dispatches anything.
+Folder output and agent results are separate copies with their own retention.
 
 ## Failure handling
 
@@ -314,8 +336,9 @@ remain separate checks.
 
 ## Read-only database attribution example
 
-The original request contains no authenticated user fields. This read-only query
-shows the separate proof-derived owner alongside each original request digest:
+The original request contains no authenticated user fields. A company proof's
+verified organization and employee UUIDs are stored in the separate `owner`
+column. Select one approved event with a read-only connection and bound parameters:
 
 ```sql
 SELECT e.session_id, e.event_id, e.revision, e.method, e.path, e.body_sha256,
@@ -323,8 +346,34 @@ SELECT e.session_id, e.event_id, e.revision, e.method, e.path, e.body_sha256,
        json_extract(e.owner, '$.org_id') AS verified_org_id,
        json_extract(e.owner, '$.user_id') AS verified_employee_id
 FROM webhook_v4_events AS e
-ORDER BY e.received_at, e.revision;
+WHERE e.session_id = :session_id AND e.event_id = :event_id
+  AND json_extract(e.owner, '$.org_id') = :org_id
+  AND json_extract(e.owner, '$.receiver_id') = :receiver_id;
 ```
+
+For example, after a hypothetical authenticated company delivery of the
+[formatted conversation](../examples/webhook-v4/conversation.json), the selected
+columns would look like this. IDs are fictional; this is a storage illustration,
+not a signed proof or a database dump:
+
+```json
+{
+  "session_id": "30000000-0000-4000-8000-000000000002",
+  "event_id": "40000000-0000-4000-8000-000000000002",
+  "revision": 1,
+  "method": "POST",
+  "path": "/v4/sessions",
+  "body_sha256": "33a814098488a00b6e2027cccd5a533595ba7f1d5ebb16088b7e87898e68f7ab",
+  "auth_mode": "operations",
+  "verified_org_id": "example-company",
+  "verified_employee_id": "20000000-0000-4000-8000-000000000001"
+}
+```
+
+The digest hashes that exact example file, including its formatting. Its speaker
+`1`/label `Alex` is unrelated to the proof's employee UUID. A different signed
+employee creates a different verified uploader; neither the body nor the original
+company invitation can override it.
 
 In Business mode the organization/employee UUIDs are copied only from the verified
 signed proof. In Consumer mode they are null; no employee is invented from the

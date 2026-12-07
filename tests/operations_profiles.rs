@@ -7,8 +7,7 @@ use std::{
 
 // Public fixture pins and disposable inboxes only; never live production qualification.
 fn operations_config(environment: &str) -> Value {
-    let fixture: Value =
-        serde_json::from_str(include_str!("../fixtures/enterprise-local/config.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/drain/config.json")).unwrap();
     json!({
         "data_dir": "inbox",
         "consumer_enabled": false,

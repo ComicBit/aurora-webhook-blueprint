@@ -96,6 +96,7 @@ fn check_identity(db: &Connection, config: &Config, require_bound: bool) -> Resu
                 active.webhook_v4 = Some(webhook_v4::Settings {
                     auth_mode: AuthMode::Operations,
                     features: Features::default(),
+                    consumer_destinations: false,
                     retention_seconds: None,
                     upload_ttl_seconds: 86400,
                     max_artifact_bytes: 1,
@@ -297,8 +298,10 @@ fn metadata_receipt(
     }
 }
 
-fn erase_metadata(db: &Connection, id: &str, at: i64, ttl: i64) -> Result<()> {
+fn erase_metadata(db: &Connection, id: &str, at: i64, ttl: i64, disposition: &str) -> Result<()> {
     let purge_at = deadline(at, ttl)?;
+    db.execute("UPDATE deliveries SET state=?2,result=NULL,submission_state=CASE WHEN submission_state='in_flight' THEN 'unknown' ELSE submission_state END,code=?2 WHERE receipt_id IN (SELECT 'v4:'||event_id FROM webhook_v4_events WHERE session_id=?1)", params![id,disposition])?;
+    db.execute("UPDATE events SET raw=NULL,disposition=?2 WHERE receipt_id IN (SELECT 'v4:'||event_id FROM webhook_v4_events WHERE session_id=?1)", params![id,disposition])?;
     db.execute("UPDATE webhook_v4_sessions SET state='erased',snapshot=NULL,purge_at=?2 WHERE session_id=?1 AND state!='erased'", params![id,purge_at])?;
     db.execute(
         "UPDATE webhook_v4_events SET raw=NULL WHERE session_id=?1 AND raw IS NOT NULL",
@@ -465,7 +468,7 @@ impl V4Store {
         let sessions: Vec<(String,i64)> = tx.prepare("SELECT session_id,expires_at FROM webhook_v4_sessions WHERE state='live' AND expires_at<=?1 ORDER BY expires_at LIMIT ?2")?
             .query_map(params![at,EXPIRY_PAYLOAD_BATCH],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         for (id, expires_at) in sessions {
-            erase_metadata(&tx, &id, expires_at, self.metadata_ttl)?;
+            erase_metadata(&tx, &id, expires_at, self.metadata_ttl, "expired")?;
         }
         let artifacts: Vec<(String,i64)> = tx.prepare("SELECT session_id,expires_at FROM webhook_v4_audio WHERE state!='expired' AND expires_at<=?1 ORDER BY expires_at LIMIT ?2")?
             .query_map(params![at,EXPIRY_PAYLOAD_BATCH],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -515,6 +518,7 @@ impl V4Store {
         // Partial-upload expiry is not authority to recycle an artifact or its
         // authenticated revision-zero shell. Only explicit owner erasure or
         // configured completed-content retention can start the session horizon.
+        tx.execute("DELETE FROM events WHERE receipt_id IN (SELECT 'v4:'||e.event_id FROM webhook_v4_events e WHERE e.session_id IN (SELECT session_id FROM webhook_v4_sessions WHERE state='erased' AND purge_at<=?1 ORDER BY purge_at LIMIT ?2))", params![at,CLEANUP_BATCH])?;
         tx.execute("DELETE FROM webhook_v4_sessions WHERE session_id IN (SELECT s.session_id FROM webhook_v4_sessions s LEFT JOIN webhook_v4_audio a USING(session_id) WHERE s.state='erased' AND s.purge_at<=?1 AND (a.session_id IS NULL OR (a.state='expired' AND a.reserved_bytes=0 AND a.purge_at<=?1)) ORDER BY s.purge_at LIMIT ?2)",params![at,CLEANUP_BATCH])?;
         tx.commit()?;
         error.map_or(Ok(()), Err)
@@ -530,7 +534,7 @@ impl V4Store {
             .inner
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        erase_metadata(&tx, session_id, at, self.metadata_ttl)?;
+        erase_metadata(&tx, session_id, at, self.metadata_ttl, "deleted")?;
         expire_audio(&tx, session_id, at, self.metadata_ttl)?;
         tx.commit()?;
         self.cleanup(at)
@@ -655,6 +659,23 @@ impl V4Store {
     }
 }
 
+/// Receiver-verified request identity, never a claim that the derived snapshot
+/// was signed. No prior event content is copied into destination context.
+pub(crate) fn delivery_context(db: &Connection, receipt: &str) -> Result<Option<Value>> {
+    let Some(event) = receipt.strip_prefix("v4:") else {
+        return Ok(None);
+    };
+    let (session, revision, digest, method, path, owner): (String,u32,String,String,String,String) =
+        db.query_row("SELECT session_id,revision,body_sha256,method,path,owner FROM webhook_v4_events WHERE event_id=?1",
+            [event], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)))?;
+    Ok(Some(
+        json!({"version":4,"event_id":event,"session_id":session,"revision":revision,
+        "body_sha256":digest,"method":method,"path":path,
+        "verified_owner":serde_json::from_str::<Value>(&owner)?,
+        "disclosure":"exact_event_only","materialized_snapshot":"not_included"}),
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn metadata(
     db: &Connection,
@@ -693,7 +714,7 @@ fn metadata(
             return Err(V4Failure::Gone);
         }
         if let Some(expires_at) = expires_at.filter(|t| *t <= at) {
-            erase_metadata(db, &session_id, expires_at, metadata_ttl)?;
+            erase_metadata(db, &session_id, expires_at, metadata_ttl, "expired")?;
             return Err(V4Failure::Gone);
         }
         return Ok(metadata_receipt(
@@ -713,7 +734,7 @@ fn metadata(
             return Err(V4Failure::Gone);
         }
         if let Some(expires_at) = current.expires_at.filter(|t| *t <= at) {
-            erase_metadata(db, &p.session_id, expires_at, metadata_ttl)?;
+            erase_metadata(db, &p.session_id, expires_at, metadata_ttl, "expired")?;
             return Err(V4Failure::Gone);
         }
     }
@@ -741,11 +762,52 @@ fn metadata(
         .map_or(0, |s| s.len() as u64);
     let (next, high_water) = mutation.apply(prior, current.as_ref().map_or(0, |s| s.high_water))?;
     let snapshot = serde_json::to_vec(&next).map_err(anyhow::Error::from)?;
+    // Only this event's verified bytes may leave the inbox. The accumulated
+    // snapshot can contain fields omitted under this event's narrower grants.
+    let destinations = config
+        .destinations
+        .iter()
+        .filter(|destination| config.v4_destinations_enabled() && destination.enabled);
+    let destination_count = destinations.clone().count() as u64;
+    let routing_charge = if destination_count == 0 {
+        0
+    } else {
+        // Legacy event IDs are arbitrary strings. Their receipts are UUIDs,
+        // never this reserved receipt namespace; do not adopt an ID collision.
+        let collision: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE event_id=?1 OR receipt_id=?1)",
+            [format!("v4:{}", p.event_id)],
+            |row| row.get(0),
+        )?;
+        if collision {
+            return Err(V4Failure::Conflict);
+        }
+        let pending: u64 = db.query_row(
+            "SELECT pending FROM usage_counters WHERE singleton=1",
+            [],
+            |row| nonnegative_int(row, 0),
+        )?;
+        if pending.saturating_add(destination_count) > u64::from(config.max_pending) {
+            return Err(V4Failure::Full);
+        }
+        destinations
+            .clone()
+            .try_fold(raw.len() as u64 + RECORD_CHARGE, |total, destination| {
+                Ok::<_, anyhow::Error>(total + crate::store::Store::delivery_charge(destination)?)
+            })?
+    };
     let records = 1 + u64::from(current.is_none());
     let written = (raw.len() as u64)
         .saturating_add(snapshot.len() as u64)
         .saturating_add(RECORD_CHARGE * records);
-    capacity(db, data, config, written, prior_len, records)?;
+    capacity(
+        db,
+        data,
+        config,
+        written.saturating_add(routing_charge),
+        prior_len,
+        records + u64::from(destination_count != 0),
+    )?;
     let expires_at = if latest == 0 {
         config
             .webhook_v4
@@ -763,6 +825,18 @@ fn metadata(
         db.execute("UPDATE webhook_v4_sessions SET latest_revision=?2,action_high_water=?3,snapshot=?4,state='live',completed_at=coalesce(completed_at,?5),expires_at=?6 WHERE session_id=?1",params![p.session_id,next.revision,high_water,snapshot,at,expires_at])?;
     }
     db.execute("INSERT INTO webhook_v4_events(event_id,session_id,revision,owner,body_sha256,method,path,raw,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![p.event_id,p.session_id,next.revision,owner,p.body_sha256,operation.method,operation.path,raw.as_ref(),at])?;
+    if destination_count != 0 {
+        let receipt = format!("v4:{}", p.event_id);
+        let expiry = expires_at.unwrap_or(i64::MAX);
+        // The delivery receipt inherits V4 retention, including permanent
+        // retention; the legacy Consumer seven-day default is not applicable.
+        db.execute("INSERT INTO events(receipt_id,event_id,meeting_id,received_at,expires_at,metadata_expires_at,test,disposition,digest,raw) VALUES(?1,?2,?3,?4,?5,?6,0,'received',?7,?8)",
+            params![receipt,format!("v4:{}",p.event_id),format!("v4:{}",p.session_id),at,expiry,
+                expiry.saturating_add(metadata_ttl),p.body_sha256,raw.as_ref()])?;
+        for destination in destinations {
+            crate::store::Store::add_delivery(db, &receipt, destination, 0, at)?;
+        }
+    }
     Ok(metadata_receipt(
         &p.event_id,
         &p.session_id,

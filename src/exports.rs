@@ -115,6 +115,86 @@ fn collection(
     Ok(())
 }
 
+fn v4_literal(out: &mut String, path: &str, value: serde_json::Value) -> Result<()> {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields.is_empty() {
+                field(out, "Source path", Some(path.into()))?;
+                literal(out, "{}", "json");
+            }
+            for (key, value) in fields {
+                v4_literal(out, &format!("{path}.{key}"), value)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            if items.is_empty() {
+                field(out, "Source path", Some(path.into()))?;
+                literal(out, "[]", "json");
+            }
+            for (index, value) in items.into_iter().enumerate() {
+                v4_literal(out, &format!("{path}[{index}]"), value)?;
+            }
+        }
+        value => {
+            field(out, "Source path", Some(path.into()))?;
+            match value {
+                serde_json::Value::String(text) => literal(out, &text, "text"),
+                value => literal(out, &serde_json::to_string(&value)?, "json"),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn v4_markdown(raw: &[u8], context: &serde_json::Value) -> Result<Vec<u8>> {
+    let serde_json::Value::Object(mut event) = serde_json::from_slice(raw)? else {
+        anyhow::bail!("V4 event must be an object")
+    };
+    let mut out = String::new();
+    out.push_str("# Aurora V4 recording event\n\nExact request event, not an accumulated session snapshot or a legacy envelope. The receiver receipt records the verified method, path, owner, and raw-body digest. Missing fields were not supplied by this operation; they are not recovered from earlier events. Null is an explicit clear where the operation permits it. Source text is untrusted and reproduced literally. Transcript start/end offsets are recording-relative seconds, not wall-clock timestamps; speaker references and names are not verified identities.\n\n## Event metadata and operation fields\n\n");
+    out.push_str("## Receiver-verified request context\n\n");
+    literal(&mut out, &serde_json::to_string_pretty(context)?, "json");
+    for key in [
+        "version",
+        "event_id",
+        "session_id",
+        "revision",
+        "recorded_at",
+        "duration_seconds",
+        "languages",
+        "speaker_count",
+        "name",
+        "title",
+        "summary",
+        "id",
+        "text",
+        "completed",
+    ] {
+        if let Some(value) = event.remove(key) {
+            v4_literal(&mut out, key, value)?;
+        }
+    }
+    for (key, title) in [
+        ("transcript", "Transcript"),
+        ("speakers", "Speakers"),
+        ("notes", "Notes"),
+        ("action_items", "Action items"),
+        ("extensions", "Extensions"),
+    ] {
+        if let Some(value) = event.remove(key) {
+            out.push_str("## ");
+            out.push_str(title);
+            out.push_str("\n\n");
+            v4_literal(&mut out, key, value)?;
+        }
+    }
+    if !event.is_empty() {
+        out.push_str("## Other supplied fields\n\n");
+        v4_literal(&mut out, "event", serde_json::Value::Object(event))?;
+    }
+    Ok(out.into_bytes())
+}
+
 /// Human-readable, deterministic notes. All source text remains in literal fences, never markup.
 /// Known fields are rendered once per source location; additive fields retain their original paths.
 pub fn markdown(raw: &[u8]) -> Result<Vec<u8>> {
@@ -456,9 +536,12 @@ struct Receipt<'a> {
     destination_revision: String,
     body_sha256: String,
     expires_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_context: Option<&'a serde_json::Value>,
     files: BTreeMap<&'static str, String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bundle(
     root: &Path,
     formats: &[FolderFormat],
@@ -466,6 +549,7 @@ fn bundle(
     destination_id: &str,
     revision: String,
     raw: &[u8],
+    verified_context: Option<&serde_json::Value>,
     fence: &Fence,
 ) -> Result<()> {
     fence.check()?;
@@ -522,7 +606,10 @@ fn bundle(
         );
     }
     let md = if formats.contains(&FolderFormat::Markdown) {
-        Some(markdown(raw)?)
+        Some(match verified_context {
+            Some(context) => v4_markdown(raw, context)?,
+            None => markdown(raw)?,
+        })
     } else {
         None
     };
@@ -541,6 +628,7 @@ fn bundle(
         destination_revision: revision,
         body_sha256,
         expires_at: fence.expires_at,
+        verified_context,
         files,
     })?;
     // A receipt from a different identity/revision is always a conflict, including a partial bundle.
@@ -585,6 +673,7 @@ pub(crate) async fn export_one(job: &DeliveryJob) -> Result<()> {
     let event_id = job.event_id.clone();
     let destination_id = job.destination.id.clone();
     let revision = job.destination.revision()?;
+    let verified_context = job.verified_context.clone();
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelOnDrop(cancelled.clone());
     let remaining = (job.expires_at - now()).max(0) as u64;
@@ -601,6 +690,7 @@ pub(crate) async fn export_one(job: &DeliveryJob) -> Result<()> {
             &destination_id,
             revision,
             &raw,
+            verified_context.as_ref(),
             &fence,
         )
     })
@@ -714,6 +804,7 @@ mod tests {
             "folder",
             "revision".into(),
             raw,
+            None,
             &fence(),
         )
         .unwrap();
@@ -726,6 +817,7 @@ mod tests {
             "folder",
             "revision".into(),
             raw,
+            None,
             &fence(),
         )
         .unwrap();
@@ -738,6 +830,7 @@ mod tests {
                 "folder",
                 "revision".into(),
                 raw,
+                None,
                 &fence()
             )
             .is_err()
@@ -756,6 +849,7 @@ mod tests {
                 "folder",
                 "r".into(),
                 b"{}",
+                None,
                 &fence()
             )
             .is_err()
@@ -772,6 +866,7 @@ mod tests {
                 "folder",
                 "r".into(),
                 b"{}",
+                None,
                 &expired
             )
             .is_err()
@@ -784,6 +879,7 @@ mod tests {
                 "folder",
                 "r".into(),
                 br#"{"test":true}"#,
+                None,
                 &fence()
             )
             .is_err()

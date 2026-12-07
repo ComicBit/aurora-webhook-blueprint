@@ -1,0 +1,1662 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aurora.local.invalid/schema/webhook.schema.json",
+  "title": "Aurora current webhook contract (V4)",
+  "$comment": "Source authority: src/webhook_v4/wire.rs, src/webhook_v4/http.rs, src/webhook_v4/auth.rs and src/enterprise_store/v4.rs. This is the sole public current wire schema; internal drain formats are not public alternatives.",
+  "description": "Validate an initial recording at the root, or select the named $defs for other requests, receipts and decoded authentication claims. Enable date-time format assertions and use exact decimal numbers. JSON Schema describes JSON values, not raw request bytes: it cannot detect duplicate keys, signed/negative-zero or integer-vs-fraction/exponent lexemes, bound number exponent magnitude, verify signatures/digests, compare fields or array ordering/ID uniqueness, enforce byte-size/media/header multiplicity rules, or enforce stateful revisions, permissions, replay, retention and immutable audio. Receiver validation remains authoritative; schema success is not delivery/authentication/activation success.",
+  "x-validation-limitations": [
+    "Raw decimal lexemes: no binary-float round trip; millisecond grid and 9007199254740991-millisecond limit are mathematical constraints here, with lexical restrictions enforced by the receiver.",
+    "Duplicate JSON object keys and integer token syntax are not represented in the JSON Schema data model.",
+    "Cross-field timing/order, speaker union cardinality, action ID uniqueness and effective retained sale values require receiver validation.",
+    "HTTP absence of a body is not JSON null. Empty-body operations have no requestBody in OpenAPI.",
+    "Authentication and all state-dependent admission/idempotency/revision/audio constraints require the receiver."
+  ],
+  "$ref": "#/$defs/SessionCreate",
+  "$defs": {
+    "TrustName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])",
+      "description": "Configured organization, receiver or key ID shape; actual values must match pinned configuration."
+    },
+    "OperationsTrust": {
+      "description": "Partial decoded-claim constraint: issuer/audience must be one configured source-supported trust profile pair, never a caller-selected trust anchor.",
+      "anyOf": [
+        {
+          "properties": {
+            "iss": {"const": "https://issuer.example.test/aurora"},
+            "aud": {"const": "aurora-company-sync-local"}
+          }
+        },
+        {
+          "properties": {
+            "iss": {"const": "https://hub-stage.auroraisyours.com/api/business/v1"},
+            "aud": {"const": "aurora-company-sync-staging"}
+          }
+        },
+        {
+          "properties": {
+            "iss": {"const": "https://hub.auroraisyours.com/api/business/v1"},
+            "aud": {"const": "aurora-company-sync-production"}
+          }
+        }
+      ]
+    },
+    "Uuid": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![\\s\\S])",
+      "not": {
+        "const": "00000000-0000-0000-0000-000000000000"
+      },
+      "description": "Canonical lowercase non-nil UUID. No UUID version/variant restriction beyond the source parser."
+    },
+    "Sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "PositiveId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "Revision": {
+      "$ref": "#/$defs/PositiveId",
+      "description": "Initial revision is 1. A new edit requires the latest stored revision + 1, capped at 2147483647; exact event retries return their original revision. Sequentiality and replay identity require receiver state."
+    },
+    "PathId": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])",
+      "description": "Canonical positive decimal path ID; no leading zero."
+    },
+    "ChunkIndex": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615|0)(?![\\s\\S])",
+      "description": "Canonical zero-based u64 decimal path index. Offset multiplication and artifact bounds are checked by the receiver."
+    },
+    "Seconds": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 9007199254740.991,
+      "multipleOf": 0.001,
+      "description": "Seconds, exactly on the millisecond grid, with integer milliseconds <= 9007199254740991. Use arbitrary-precision decimal validation, not binary floating point. The receiver parses raw decimal lexemes: negative zero and exponent magnitude > 1000 are rejected even when mathematically equal to an allowed value. JSON Schema cannot express those lexical restrictions."
+    },
+    "PositiveSeconds": {
+      "$ref": "#/$defs/Seconds",
+      "exclusiveMinimum": 0
+    },
+    "RecordedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])",
+      "description": "RFC3339 timestamp with an explicit timezone. Format assertion must be enabled. The source time parser remains authoritative for representable calendar dates and leap seconds."
+    },
+    "Text": {
+      "type": "string",
+      "description": "Exact supplied text: empty strings, whitespace, line breaks and Unicode are preserved, never trimmed or normalized."
+    },
+    "SpeakerLabel": {
+      "type": "string",
+      "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]",
+      "description": "At least one character outside Rust Unicode trim whitespace. Preserve the full supplied label, including surrounding whitespace."
+    },
+    "Speakers": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PathId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/SpeakerLabel"
+      }
+    },
+    "SpeakerCount": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "At least the cardinality of the distinct union of registry keys and assigned transcript speaker IDs, not the maximum ID. That cross-field constraint is enforced by the receiver."
+    },
+    "Languages": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9-]+(?![\\s\\S])"
+      },
+      "uniqueItems": true
+    },
+    "Turn": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/Seconds"
+        },
+        "end": {
+          "$ref": "#/$defs/PositiveSeconds"
+        },
+        "speaker": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "speaker",
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "speaker is required but nullable. The receiver enforces start < end <= duration and nondecreasing start across rows. Overlapping intervals and tied starts are valid; rows must not be sorted, merged or deduplicated by a consumer."
+    },
+    "Transcript": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Turn"
+      }
+    },
+    "Action": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/PositiveId"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "completed"
+      ],
+      "additionalProperties": false
+    },
+    "ActionItems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Action"
+      },
+      "uniqueItems": true,
+      "description": "IDs must be unique even when other fields differ; JSON Schema uniqueItems only rejects identical whole objects. The receiver tracks the never-recycle ID high-water mark, including deleted IDs."
+    },
+    "Notes": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/Text"
+        },
+        "summary": {
+          "$ref": "#/$defs/Text"
+        },
+        "action_items": {
+          "$ref": "#/$defs/ActionItems"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Amount": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,18})(?:\\.[0-9]{1,9})?(?![\\s\\S])",
+      "description": "Unsigned canonical decimal string: at most 19 integral and 9 fractional digits; no exponent, sign or leading zero. No implicit scale conversion."
+    },
+    "Currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}(?![\\s\\S])",
+      "minLength": 3,
+      "maxLength": 3,
+      "description": "Three uppercase ASCII letters; ISO-shaped, not a currency registry lookup."
+    },
+    "Sale": {
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "boolean"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "currency": {
+          "$ref": "#/$defs/Currency"
+        }
+      },
+      "required": [
+        "completed"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "amount": [
+          "currency"
+        ],
+        "currency": [
+          "amount"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "amount"
+            ]
+          },
+          "then": {
+            "properties": {
+              "completed": {
+                "const": true
+              }
+            }
+          }
+        }
+      ],
+      "description": "An answered sale. An unknown/skipped sale is omitted entirely from the initial extensions; do not invent false or zero. Amount/currency are both absent or both present, and may be present only when completed is true."
+    },
+    "Extensions": {
+      "type": "object",
+      "properties": {
+        "business.sales": {
+          "$ref": "#/$defs/Sale"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "SessionCreate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 4
+        },
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "const": 1
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/RecordedAt"
+        },
+        "duration_seconds": {
+          "$ref": "#/$defs/Seconds"
+        },
+        "languages": {
+          "$ref": "#/$defs/Languages"
+        },
+        "speaker_count": {
+          "$ref": "#/$defs/SpeakerCount"
+        },
+        "speakers": {
+          "$ref": "#/$defs/Speakers"
+        },
+        "transcript": {
+          "$ref": "#/$defs/Transcript"
+        },
+        "notes": {
+          "$ref": "#/$defs/Notes"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "version",
+        "event_id",
+        "session_id",
+        "revision",
+        "duration_seconds"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "speaker_count"
+            ],
+            "properties": {
+              "speaker_count": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "speakers": {
+                "maxProperties": 0
+              },
+              "transcript": {
+                "items": {
+                  "properties": {
+                    "speaker": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "duration_seconds": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "transcript": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ],
+      "description": "Initial current V4 recording. The required identity/duration shell is valid without optional content. Optional fields must be omitted rather than null. An empty transcript is known empty; omitted transcript is unavailable/disabled."
+    },
+    "TranscriptReplace": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "transcript": {
+          "$ref": "#/$defs/Transcript"
+        },
+        "speakers": {
+          "$ref": "#/$defs/Speakers"
+        },
+        "speaker_count": {
+          "$ref": "#/$defs/SpeakerCount"
+        },
+        "languages": {
+          "$ref": "#/$defs/Languages"
+        }
+      },
+      "required": [
+        "event_id",
+        "revision",
+        "transcript"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "speaker_count"
+            ],
+            "properties": {
+              "speaker_count": {
+                "const": 0
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "speakers": {
+                "maxProperties": 0
+              },
+              "transcript": {
+                "items": {
+                  "properties": {
+                    "speaker": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Replace the whole transcript, never append. Supplied registry/count/languages change atomically; omitted values retain their stored values. [] clears rows, not audio. The resulting retained snapshot must satisfy timing and speaker-union constraints."
+    },
+    "SpeakerRename": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "name": {
+          "$ref": "#/$defs/SpeakerLabel"
+        }
+      },
+      "required": [
+        "event_id",
+        "revision",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "The path ID must be registered or assigned in the retained transcript. A label is supplied text, never authenticated person identity."
+    },
+    "NotesPatch": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "event_id",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "title"
+          ]
+        },
+        {
+          "required": [
+            "summary"
+          ]
+        }
+      ],
+      "description": "At least one content field. Omitted means unchanged; null clears; empty string is exact supplied content. No action_items here."
+    },
+    "ActionAdd": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "id": {
+          "$ref": "#/$defs/PositiveId"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "event_id",
+        "revision",
+        "id",
+        "text",
+        "completed"
+      ],
+      "additionalProperties": false,
+      "description": "ID must exceed every prior action ID for this session, including removed IDs; enforced from receiver state."
+    },
+    "ActionPatch": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "completed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "event_id",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "text"
+          ]
+        },
+        {
+          "required": [
+            "completed"
+          ]
+        }
+      ],
+      "description": "At least one field; explicit null is forbidden. The item must exist."
+    },
+    "ActionRemove": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      },
+      "required": [
+        "event_id",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "description": "DELETE requires this signed JSON body. The item must exist. There is no recording DELETE route."
+    },
+    "SalesPatch": {
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "completed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Amount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Currency"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "event_id",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "completed"
+          ]
+        },
+        {
+          "required": [
+            "amount"
+          ]
+        },
+        {
+          "required": [
+            "currency"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "amount"
+            ],
+            "properties": {
+              "amount": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "currency"
+            ],
+            "properties": {
+              "currency": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "currency"
+            ],
+            "properties": {
+              "currency": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "amount"
+            ],
+            "properties": {
+              "amount": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "completed"
+            ],
+            "properties": {
+              "completed": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "properties": {
+              "amount": {
+                "type": "null"
+              },
+              "currency": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "completed"
+            ],
+            "properties": {
+              "completed": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "amount": {
+                "type": "null"
+              },
+              "currency": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "At least one field. Omitted fields retain state. Amount/currency nulls must be paired. Exactly completed:null, amount:null, currency:null removes the entire sale. Otherwise the resulting sale must have completed:boolean and a valid optional amount/currency pair; creating a previously absent sale requires completed. A single non-null amount/currency patch can be valid using its retained counterpart."
+    },
+    "ArtifactLength": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1099511627776,
+      "description": "Further bounded by the receiver max_artifact_bytes (default 268435456; configurable maximum 1099511627776)."
+    },
+    "AudioInit": {
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "length": {
+          "$ref": "#/$defs/ArtifactLength"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "media_type": {
+          "enum": [
+            "audio/mp4",
+            "audio/wav"
+          ]
+        }
+      },
+      "required": [
+        "artifact_id",
+        "length",
+        "sha256",
+        "media_type"
+      ],
+      "additionalProperties": false,
+      "description": "One immutable artifact per session. Does not use metadata event_id/revision. Exact descriptor retries are idempotent. Operations audio permission and receiver opt-in are required; Consumer audio is disabled."
+    },
+    "AudioChunk": {
+      "type": "string",
+      "format": "binary",
+      "minLength": 1,
+      "maxLength": 1048576,
+      "description": "OpenAPI raw octets, not JSON and not base64. Exactly 1 MiB except the last remainder; Content-Range, digest, contiguous index and immutable retry bytes are enforced by the receiver. JSON Schema string length is not an octet-length check."
+    },
+    "MetadataReceipt": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 4
+        },
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "body_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "state": {
+          "const": "complete"
+        }
+      },
+      "required": [
+        "version",
+        "event_id",
+        "session_id",
+        "revision",
+        "body_sha256",
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "201 after durable commit for a new event; 200 exact retry with its original receipt and revision, even after later edits. body_sha256 hashes original request bytes, not a reserialized snapshot."
+    },
+    "UnixSeconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "AudioReceipt": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 4
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "artifact_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "state": {
+          "enum": [
+            "uploading",
+            "complete"
+          ]
+        },
+        "received_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1099511627776
+        },
+        "length": {
+          "$ref": "#/$defs/ArtifactLength"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "chunk_size": {
+          "const": 1048576
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnixSeconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "session_id",
+        "artifact_id",
+        "state",
+        "received_bytes",
+        "length",
+        "sha256",
+        "chunk_size",
+        "expires_at"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "uploading"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "expires_at": {
+                "$ref": "#/$defs/UnixSeconds"
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"state": {"const": "complete"}}},
+          "then": {"properties": {"received_bytes": {"exclusiveMinimum": 0}}}
+        }
+      ],
+      "description": "Durable contiguous received_bytes <= length, equal to length when complete. Those comparisons require receiver state/cross-field checks. Uploading has a bounded expiry; complete expiry is null by default or an explicit owner retention deadline. No audio bytes are returned."
+    },
+    "AuthMode": {
+      "enum": [
+        "consumer",
+        "operations"
+      ]
+    },
+    "CheckReceipt": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 4
+        },
+        "state": {
+          "const": "ready"
+        },
+        "auth_mode": {
+          "$ref": "#/$defs/AuthMode"
+        },
+        "binding_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "chunk_size": {
+          "const": 1048576
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "auth_mode",
+        "binding_sha256",
+        "chunk_size"
+      ],
+      "additionalProperties": false,
+      "description": "Authenticated no-write check. No session/user/customer fields, replay reservation or content writes."
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "enum": [
+            "invalid",
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "timeout",
+            "conflict",
+            "gone",
+            "too_large",
+            "unsupported_content_encoding",
+            "unsupported_media_type",
+            "hash_mismatch",
+            "busy",
+            "unavailable",
+            "storage_full"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "Error400": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "invalid"
+          ]
+        }
+      }
+    },
+    "Error401": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "unauthorized"
+          ]
+        }
+      }
+    },
+    "Error403": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "forbidden"
+          ]
+        }
+      }
+    },
+    "Error404": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "not_found"
+          ]
+        }
+      }
+    },
+    "Error408": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "timeout"
+          ]
+        }
+      }
+    },
+    "Error409": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "conflict"
+          ]
+        }
+      }
+    },
+    "Error410": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "gone"
+          ]
+        }
+      }
+    },
+    "Error413": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "too_large"
+          ]
+        }
+      }
+    },
+    "Error415": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "unsupported_content_encoding",
+            "unsupported_media_type"
+          ]
+        }
+      }
+    },
+    "Error422": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "hash_mismatch"
+          ]
+        }
+      }
+    },
+    "Error429": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "busy"
+          ]
+        }
+      }
+    },
+    "Error503": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "unavailable"
+          ]
+        }
+      }
+    },
+    "Error507": {
+      "$ref": "#/$defs/Error",
+      "properties": {
+        "error": {
+          "enum": [
+            "storage_full"
+          ]
+        }
+      }
+    },
+    "Features": {
+      "type": "object",
+      "properties": {
+        "recording.transcript": {
+          "type": "boolean"
+        },
+        "recording.audio": {
+          "type": "boolean"
+        },
+        "notes.title": {
+          "type": "boolean"
+        },
+        "notes.summary": {
+          "type": "boolean"
+        },
+        "notes.action_items": {
+          "type": "boolean"
+        },
+        "business.sales": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "recording.transcript",
+        "recording.audio",
+        "notes.title",
+        "notes.summary",
+        "notes.action_items",
+        "business.sales"
+      ],
+      "additionalProperties": false
+    },
+    "WebhookTimestamp": {
+      "type": "string",
+      "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807|0)(?![\\s\\S])",
+      "description": "Canonical nonnegative Unix seconds, within 300 seconds of receiver time."
+    },
+    "WebhookSignature": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192,
+      "allOf": [
+        {
+          "pattern": "^[\\x09\\x0a\\x0c\\x0d ]*v4,[^\\x09\\x0a\\x0c\\x0d ]*(?:[\\x09\\x0a\\x0c\\x0d ]+v4,[^\\x09\\x0a\\x0c\\x0d ]*){0,7}[\\x09\\x0a\\x0c\\x0d ]*(?![\\s\\S])"
+        },
+        {
+          "pattern": "(?:^|[\\x09\\x0a\\x0c\\x0d ])v4,[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?=[\\x09\\x0a\\x0c\\x0d ]|(?![\\s\\S]))"
+        }
+      ],
+      "description": "One to eight ASCII-whitespace-separated v4, entries, at least one containing a standard padded Base64 32-byte HMAC-SHA256. The verifier may ignore undecodable candidates with the correct prefix; any wrong prefix rejects the entire header. Cryptographic equality is NOT checked by this schema. Send a single valid v4,<Base64> entry normally."
+    },
+    "ContentRange": {
+      "type": "string",
+      "pattern": "^bytes (?:0|[1-9][0-9]*)-(?:0|[1-9][0-9]*)/[1-9][0-9]*(?![\\s\\S])",
+      "description": "Exact bytes {index*1048576}-{last inclusive}/{artifact length}; arithmetic and exact last-chunk size require the receiver."
+    },
+    "ConsumerHeaders": {
+      "type": "object",
+      "properties": {
+        "webhook-id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "webhook-timestamp": {
+          "$ref": "#/$defs/WebhookTimestamp"
+        },
+        "webhook-signature": {
+          "$ref": "#/$defs/WebhookSignature"
+        },
+        "authorization": {
+          "type": "string",
+          "pattern": "^Bearer [^\\s]+(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "webhook-id",
+        "webhook-timestamp",
+        "webhook-signature"
+      ],
+      "additionalProperties": false,
+      "description": "Authentication header subset, not the complete HTTP header map. Configured optional bearer is independently required; never select a mode from header shape. Metadata webhook-id equals body event_id; audio uses stored artifact_id; check accepts any canonical UUID. Consumer audio/sales remain disabled by policy."
+    },
+    "OperationsAuthorization": {
+      "type": "string",
+      "maxLength": 8199,
+      "pattern": "^[Bb][Ee][Aa][Rr][Ee][Rr] [A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{85}[AQgw](?![\\s\\S])",
+      "description": "Bearer compact unpadded base64url Ed25519 JWT, token <=8192 bytes. Signature verification, strict decoded protected header/claims, pinned trust and request/state bindings are required; this lexical shape alone grants no authority."
+    },
+    "OperationsProtectedHeader": {
+      "type": "object",
+      "properties": {
+        "alg": {
+          "const": "EdDSA"
+        },
+        "typ": {
+          "enum": [
+            "aurora-upload+jwt",
+            "aurora-upload-local+jwt"
+          ]
+        },
+        "kid": {
+          "$ref": "#/$defs/TrustName"
+        }
+      },
+      "required": [
+        "alg",
+        "typ",
+        "kid"
+      ],
+      "additionalProperties": false,
+      "description": "typ must equal the configured trust profile (local typ is synthetic only), and kid must be pinned. Cryptographic trust cannot be expressed as JSON Schema."
+    },
+    "OperationsCheckClaims": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "contract_version": {
+          "const": 4
+        },
+        "iss": {
+          "type": "string"
+        },
+        "aud": {
+          "type": "string"
+        },
+        "org_id": {
+          "$ref": "#/$defs/TrustName"
+        },
+        "receiver_id": {
+          "$ref": "#/$defs/TrustName"
+        },
+        "method": {
+          "const": "POST"
+        },
+        "path": {
+          "const": "/v4/check"
+        },
+        "body_sha256": {
+          "const": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "scopes": {
+          "const": [
+            "check"
+          ]
+        },
+        "jti": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "iat": {
+          "$ref": "#/$defs/UnixSeconds"
+        },
+        "nbf": {
+          "$ref": "#/$defs/UnixSeconds"
+        },
+        "exp": {
+          "$ref": "#/$defs/UnixSeconds",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "v",
+        "contract_version",
+        "iss",
+        "aud",
+        "org_id",
+        "receiver_id",
+        "method",
+        "path",
+        "body_sha256",
+        "scopes",
+        "jti",
+        "iat",
+        "nbf",
+        "exp"
+      ],
+      "additionalProperties": false,
+      "allOf": [{"$ref": "#/$defs/OperationsTrust"}],
+      "description": "Decoded CHECK proof: intentionally omits user/session/event/features/binding. Issuer/audience/org/receiver must equal pinned settings. Receiver enforces 0 <= iat <= nbf < exp, exp-iat <=300, nbf <= now+30 and exp > now. No writes or replay reservations."
+    },
+    "OperationsDataClaims": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "contract_version": {
+          "const": 4
+        },
+        "iss": {
+          "type": "string"
+        },
+        "aud": {
+          "type": "string"
+        },
+        "org_id": {
+          "$ref": "#/$defs/TrustName"
+        },
+        "receiver_id": {
+          "$ref": "#/$defs/TrustName"
+        },
+        "method": {
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "GET"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/v4/sessions(?:/[^?#%\\s]+)?(?![\\s\\S])"
+        },
+        "body_sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "scopes": {
+          "enum": [
+            [
+              "manifest"
+            ],
+            [
+              "manifest",
+              "outcome"
+            ],
+            [
+              "audio"
+            ]
+          ]
+        },
+        "jti": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "iat": {
+          "$ref": "#/$defs/UnixSeconds"
+        },
+        "nbf": {
+          "$ref": "#/$defs/UnixSeconds"
+        },
+        "exp": {
+          "$ref": "#/$defs/UnixSeconds",
+          "minimum": 1
+        },
+        "user_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "event_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "features": {
+          "$ref": "#/$defs/Features"
+        },
+        "binding_sha256": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "v",
+        "contract_version",
+        "iss",
+        "aud",
+        "org_id",
+        "receiver_id",
+        "method",
+        "path",
+        "body_sha256",
+        "scopes",
+        "jti",
+        "iat",
+        "nbf",
+        "exp",
+        "user_id",
+        "session_id",
+        "event_id",
+        "features",
+        "binding_sha256"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/OperationsTrust"},
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PUT"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/transcript(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PATCH"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/speakers/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PATCH"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PATCH"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "DELETE"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+                },
+                "scopes": {
+                  "enum": [
+                    [
+                      "manifest"
+                    ],
+                    [
+                      "manifest",
+                      "outcome"
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PATCH"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/extensions/business\\.sales(?![\\s\\S])"
+                },
+                "scopes": {
+                  "const": [
+                    "manifest",
+                    "outcome"
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio(?![\\s\\S])"
+                },
+                "scopes": {
+                  "const": [
+                    "audio"
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "GET"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio(?![\\s\\S])"
+                },
+                "scopes": {
+                  "const": [
+                    "audio"
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "PUT"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio/chunks/(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615|0)(?![\\s\\S])"
+                },
+                "scopes": {
+                  "const": [
+                    "audio"
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "method": {
+                  "const": "POST"
+                },
+                "path": {
+                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio/complete(?![\\s\\S])"
+                },
+                "scopes": {
+                  "const": [
+                    "audio"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "if": {
+            "properties": {
+              "scopes": {
+                "not": {
+                  "const": [
+                    "audio"
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "if": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "features": {
+                      "properties": {
+                        "business.sales": {
+                          "const": true
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "path": {
+                      "pattern": "/extensions/business\\.sales(?![\\s\\S])"
+                    }
+                  }
+                }
+              ]
+            },
+            "then": {
+              "properties": {
+                "scopes": {
+                  "const": [
+                    "manifest",
+                    "outcome"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "scopes": {
+                  "const": [
+                    "manifest"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Decoded DATA proof. Every value is server-resolved/signed, never body identity. Exact method/path/body digest and identity must match the request; binding_sha256 must equal the current approved binding. Audio scopes are [audio]; metadata scopes are [manifest,outcome] whenever business.sales permission is true or for the sales route, otherwise [manifest]. All six feature permissions are explicit; supplied/cleared fields require corresponding effective permission. Pinned trust, proof time window, replay, ownership and state checks remain mandatory."
+    }
+  }
+}

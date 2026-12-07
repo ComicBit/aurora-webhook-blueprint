@@ -766,9 +766,9 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const CONFIG_JSON: &str = include_str!("../fixtures/enterprise-local/config.json");
-    const MANIFEST_JSON: &[u8] = include_bytes!("../fixtures/enterprise-local/manifest.json");
-    const VECTORS_JSON: &str = include_str!("../fixtures/enterprise-local/proof-vectors.json");
+    const CONFIG_JSON: &str = include_str!("../tests/fixtures/drain/config.json");
+    const MANIFEST_JSON: &[u8] = include_bytes!("../tests/fixtures/drain/initial-manifest.json");
+    const VECTORS_JSON: &str = include_str!("../tests/fixtures/drain/proof-vectors.json");
 
     fn config_json() -> Value {
         let mut config: Value = serde_json::from_str(CONFIG_JSON).unwrap();
@@ -958,7 +958,7 @@ mod tests {
     #[test]
     fn v2_validates_safe_integer_timing_and_exact_won_amounts() {
         let original: Value = serde_json::from_slice(include_bytes!(
-            "../fixtures/enterprise-local/manifest-v2.json"
+            "../tests/fixtures/drain/timed-manifest.json"
         ))
         .unwrap();
         let accepts = |value: &Value| Manifest::parse(&serde_json::to_vec(value).unwrap()).is_ok();

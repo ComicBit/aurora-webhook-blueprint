@@ -1,126 +1,21 @@
 # Changelog
 
-## Unreleased — Operations trust source conformance
-- Added explicit opt-in unified Webhook V4 for Consumer and Business with shared
-  recording-relative millisecond-precision seconds, optional speaker labels,
-  independent notes/action/sales edits and sequential durable metadata receipts.
-  Original text/overlap and unknown attribution are preserved without internal IDs.
-- Added method/route/raw-hash-bound Consumer signatures and Operations V4 proofs,
-  strict per-field disclosure permissions, current receiver binding checks and
-  authenticated no-write qualification. No authentication or protocol fallback.
-- Added session-scoped resumable audio independent of metadata revisions,
-  permanent completed-content retention by default and receiver-owner local
-  export/erasure. Schema4 requires an offline upgrade; legacy routes, receipts,
-  pending bytes and finite legacy retention remain available for coordinated drain.
-  Source publication neither deploys nor activates a V4 receiver or native sender.
+## Unreleased
 
+- Unified personal and company delivery on one recording format: timestamped
+  transcript rows, optional speaker labels and notes, ordered edits and separate
+  resumable company audio.
+- Added operation- and exact-body-bound authentication, per-field permissions,
+  authenticated no-write qualification and separate company activation.
+- Completed recordings are permanent by default, with explicit receiver-owner
+  retention, local export and erasure. Source publication does not deploy or
+  activate a receiver or native sender.
+- Consolidated onboarding, documentation and agent instructions around the current
+  contract. Removed superseded public payload examples and local-lab setup;
+  compatibility coverage remains internal for pending-delivery safety.
+- Added machine-readable JSON Schema and OpenAPI, formatted conversation examples
+  and offline contract validation.
+- Personal folder and agent destinations require an explicit current-intake opt-in;
+  company intake cannot activate those destinations.
 
-- Added explicitly negotiated manifest V3 with canonical transcript segment UUIDs,
-  exact 16kHz recording-relative sample coordinates and available stable opaque
-  speaker references. Unknown/provisional attribution is omitted, not invented;
-  overlaps and positive sub-millisecond spans are preserved. V1/V2 events and
-  retries retain their original representations and bytes.
-- V3 validation, authenticated intake, raw storage/restart/export/erasure and
-  read-only projection retain structured content without a new database schema.
-  V3 source capability does not activate a receiver policy or prove phone delivery.
-
-- Added a formatted, de-identified V2 example derived from an owner-supplied app
-  delivery, with multiline transcript/summary rendering and explicit provenance.
-  Company onboarding now explains signed uploader attribution and concrete SQLite
-  rows separately from the meeting body; Consumer and local-lab setup remain distinct.
-
-- Added explicitly qualified manifest v2 with required safe-integer recording
-  duration, optional actual capture-start UTC time and optional won-only exact
-  amount/currency. V1 remains unchanged and rejects new fields.
-- Added synthetic sender/time/sale examples and a read-only verified-uploader
-  projection that separates latest text/audio from the latest outcome and amount.
-  New reported fields remain only in the retained manifest and erase with it.
-- Explicit `enterprise_operations_v1` staging and production configurations use
-  the same strict verifier and durable inbox binding. Removed the obsolete
-  production build gate; no implicit environment or trust fallback is added.
-- Synthetic normal-binary and fixed-clock route tests cover production admission,
-  wrong environment/key/tenant, Local separation and initialized-inbox refusal.
-  Public local/review pins are never runtime Operations pins. Production
-  destination/media approval and runtime qualification remain separate.
-- Schema v3 permanently binds Enterprise inboxes to a trust tuple, profile,
-  organization and receiver independently of active pins. Back up before
-  upgrading; changes between trust profiles require separate inboxes.
-- Schema v2 expiry and Enterprise export require the offline upgrade; an
-  existing legacy media directory blocks rebinding if tenant identity is lost.
-- Reject duplicate Ed25519 public key material under different key IDs; a
-  rotation must pin distinct keys.
-
-## 0.3.0 — Enterprise Company Sync local preview
-
-- Added an opt-in, loopback/private-ingress Enterprise v1 namespace with
-  pinned Ed25519 employee proof, authenticated receipts, resumable audio,
-  bounded retention and explicit offline exports. Enterprise never triggers
-  automatic destinations. The wire profile is synthetic and not approved for
-  Operations API or native client use.
-- Added explicit offline SQLite schema v1 → v2 migration. Back up before
-  `apply --approve`; consumer route, authentication, payload caps and receipts
-  are unchanged. Tagged v0.2.1 binaries predate schema v2 and the local adapter.
-- Includes an unsigned, unnotarized macOS arm64 CLI preview with a checksum.
-  See [verification evidence](docs/verification.md#rust-030-enterprise-local-v1-preview)
-  for what was tested and what remains unverified.
-
-## 0.2.1 — Credential onboarding
-
-- Refreshed the README with prominent setup, Aurora and Tailscale links, a
-  one-block copyable agent prompt, and a shorter introduction to private setup.
-  Kept detailed qualification and release evidence in the documentation.
-- Added `token-gen` for a separate CSPRNG 32-byte URL-safe unpadded base64
-  bearer credential; app signing keys remain generated by Aurora.
-- Added bounded, private config-adjacent dotenv loading for `serve`/`doctor`,
-  global `--env-file`, inherited-environment precedence and startup-only reload.
-  Other commands do not load dotenv; generators also need no configuration.
-- Clarified protected local capture of both credentials, signing versus bearer
-  roles, complete private HTTPS endpoints, non-destructive Serve port selection
-  and route/method versus credential troubleshooting. Old 0.2.0 binaries do not
-  implement these additions. No new platform/provider qualification is implied.
-
-## 0.2.0 — Rust source cutover
-
-- Replaced the receiver with Rust/Cargo and bundled SQLite WAL/FULL storage;
-  exact raw receipt and independent selected destination intents commit before
-  acknowledgement. Added bounded writer/connection/intake/dispatch capacity,
-  finite deduplication, unchanged duplicate deadlines and per-destination state.
-- Added reviewed `plan`/offline `apply --approve` activation, local-only
-  `doctor`, concurrent read-only inspection, explicit duplicate-risk retry,
-  logical deletion/expiry, consistent offline backup and normalized JSONL export.
-- Added private folder destinations with exact JSON, literal Markdown and
-  hash receipts published last without replacement; separate copy retention
-  and matching-partial/conflict semantics are explicit.
-- Added fixed Claude/Codex new-task and saved-history operations, Claude cloud
-  follow-up, Hermes finite task/official Runs handoff and existing Grok Bot
-  routine handoff. Disclosure and target authority require distinct approval;
-  admission is not completion and ambiguous effects require review.
-- Added immutable, bounded receipt-time backfill preview/approval with original
-  expiry and configuration/target fingerprints. Route edits do not auto-process
-  history; connectivity tests never cause any outward work.
-- Added explicit offline Go 0.1.0 export/import as held history with no runnable
-  jobs. Preserved original identity/deadlines and available raw/result/state
-  history, with `legacy-result EVENT_ID` for retained old results; prior
-  downstream effects still require reconciliation.
-- Updated public onboarding, safe database-only config and staged folder/agent
-  consent; retained Aurora's actual banner, website/waitlist and invitation-only
-  beta caveat. No Aurora application changes or public install links were added.
-- Replaced hosted Go gates with a Rustfmt/Clippy/test/release-build workflow for
-  Ubuntu/macOS. Workflow configuration is not a passing run. Native verification
-  is recorded separately in [verification evidence](docs/verification.md);
-  real-provider, app/device, VPN and Linux runtime checks remain unverified.
-
-The Rust 0.2.0 GitHub release is an **unsigned macOS arm64 preview**, qualified
-by 38 native regression tests and 18 compiled receiver/process scenarios.
-Existing 0.1.0 binaries remain the Go receiver. Real providers/device delivery
-and native Linux remain unverified; this is not a stable SDK or multiuser claim.
-
-## 0.1.0 — 2026-10-31
-
-- Initial standalone private-ingress Aurora webhook inbox with durable delivery,
-  authenticated raw-body verification, bounded storage, and deliberate worker
-  dispatch.
-- Onboarding skill and copyable prompt covering workflow intent, data consent,
-  private networking, runtime selection and staged verification.
-- Payload assessment and explicit deferred Aurora release gates. No Aurora
-  application changes are included.
+Earlier releases remain in the repository's [Git history](https://github.com/ComicBit/aurora-webhook-blueprint/commits/main/).

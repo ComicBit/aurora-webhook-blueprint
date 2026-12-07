@@ -1,8 +1,7 @@
 {
-  "schema_version": 1,
   "listen": "127.0.0.1:8787",
   "data_dir": "./data",
-  "retention_seconds": 604800,
+  "consumer_enabled": false,
   "metadata_retention_seconds": 2592000,
   "max_storage_bytes": 268435456,
   "max_pending": 1000,
@@ -11,5 +10,20 @@
   "max_active_deliveries": 4,
   "max_connections": 64,
   "min_free_bytes": 268435456,
+  "webhook_v4": {
+    "auth_mode": "consumer",
+    "features": {
+      "recording.transcript": true,
+      "recording.audio": false,
+      "notes.title": true,
+      "notes.summary": true,
+      "notes.action_items": true,
+      "business.sales": false
+    },
+    "consumer_destinations": false,
+    "retention_seconds": null,
+    "upload_ttl_seconds": 86400,
+    "max_artifact_bytes": 268435456
+  },
   "destinations": []
 }

@@ -1,94 +1,86 @@
-# Connect my Aurora meetings to my workflow
+# Connect my Aurora recordings to my workflow
 
-Copy the text below into your coding agent using the copy button at the top-right
-of the block. Tell it what you want your meeting notes to become.
+Copy this prompt into your coding agent and describe the result you want.
 
 ```text
-Use the public Aurora webhook blueprint:
+Use the current Aurora webhook blueprint source:
 https://github.com/ComicBit/aurora-webhook-blueprint
 
-Read `skills/connect-aurora/SKILL.md` and the relevant kit resources. Help me
-implement and verify my intended result; continue through authorized local
-work, not just a plan. Do not modify Aurora, create another repository, publish
-my data or open issues unless I separately request it.
+Read skills/connect-aurora/SKILL.md and its relevant resources. Implement my
+intended result through authorized work, not just a plan. Do not modify Aurora,
+create another repository, publish data or file issues without my separate request.
+Source publication is not deployment, Business qualification/activation or phone proof.
 
-Use facts I already supplied. Ask only meaningful missing decisions, a small
-related group at a time: what I want to produce and where it should live;
-review-only versus actions; participant/data authorization and minimum export
-scope; local-only versus approved provider disclosure; actual target authority;
-retention/backups; and the receiving host/private connectivity. Don't quiz me
-on database internals, queues, flags or choices the kit already makes safely.
+Reuse facts I supplied. Ask only missing user-owned decisions in small groups:
+desired output/location; review-only versus actions; participant/data authorization
+and minimum fields; local-only versus approved provider disclosure; exact target
+authority; retention/copies; and host/private connectivity. Derive implementation
+details from the kit. Never invent accounts, owners, dates, integrations or credentials.
 
-Start with the current Rust source, signed consumer database-only receipt and
-`destinations: []`, no model account or latent jobs. Offer a private folder
-export if original JSON/literal Markdown meets my goal without inference.
-Keep historical Go 0.1.0 release binaries and their migration separate. Use
-`plan`, then offline `apply --approve`; editing a file alone is not activation.
-For an existing Rust schema v1 inbox, stop it and make a private backup before
-applying the [schema v2 upgrade](../docs/getting-started.md#upgrade-a-rust-schema-v1-inbox).
-`doctor` checks local prerequisites without network/auth/model calls and is
-not proof of a real provider or policy boundary.
+Use current Rust source and V4. Start with destinations: [] and no model calls
+or latent jobs. The example disables old intake, permits transcript/title/summary/
+action items, and disables audio/sales. Every supplied or cleared field needs its
+own permission. Use one authentication mode per inbox with no fallback.
+Review plan, then offline apply --approve; file edits alone are not activation.
+doctor is local preflight, may create a folder root, and never probes network,
+authentication or inference. Failure is not approval to weaken controls.
 
-Explain signing (exact-body authenticity/integrity and freshness) versus bearer
-(shared authorization), and recommend both. This receiver requires signing;
-if I decline it, explain the limitation rather than silently disabling it.
-Aurora generates the signing secret: guide Generate only if missing, then Copy
-from the app into protected capture. Never substitute receiver `keygen`.
-Generate a separate bearer with `token-gen`; with my approval store both in
-ignored private 0600 `.env` as AURORA_WEBHOOK_SECRET and AURORA_BEARER_TOKEN.
-Use protected masked input/catalog where available or a trusted local editor.
-Never echo either secret into chat, argv, Git or logs. I paste ONLY bearer into
-Aurora Authentication > Bearer. Explain clipboard/editor-backup, OS, same-user,
-backup and synced-folder risks.
+Consumer requires Aurora's signing key; recommend a distinct bearer too.
+Signing binds method/path/exact raw-body hash and freshness, not consent or identity.
+Generate the app key only if absent, then Copy privately; never substitute keygen.
+token-gen output is sensitive. With my storage approval, use protected capture/
+catalog or trusted editor for ignored owned regular single-link 0600 .env beside
+config. Never expose secrets in chat, argv, Git, screenshots or logs, shell-source
+.env or invent a capture tool. I paste ONLY bearer into the app's Bearer setting.
+Protect clipboard/editor backups, encrypted storage, backups and same-user access.
+serve/doctor load the config-adjacent .env (or required --env-file PATH); process
+values win and restart reloads. Other commands/the Python sender do not load it.
 
-Since 0.2.1, serve/doctor load .env beside the selected config; --env-file PATH
-selects an explicit required file. Inherited process values override it and a
-restart reloads it. Other commands do not load .env; only key generators are
-independent of configuration too.
-Old 0.2.0 binaries do not implement this feature; use current source or the 0.3.0 preview.
-The Python synthetic sender uses process environment only: securely capture
-its values without shell-sourcing .env or inventing a secret-capture tool.
+Business requires separately authorized pinned Operations proofs/qualification/
+activation. Verified signed org/user attribution is separate from untrusted content;
+speaker IDs/labels are recording-local, not verified people. Never use public
+synthetic pins for real company data or make unauthorized Operations/provider calls.
 
-Enable only a runtime, provider, operation and exact destination I approve.
-Separate fresh tasks, saved-session continuation and existing remote targets:
-`continue` is not a generic live-chat notification. Review the selected
-session/routine's broader tools, participants and credentials before sharing
-content. A local CLI does not imply local inference, and a proposal-only prompt
-does not isolate server-owned authority or solve prompt injection. Don't invent
-owners, due dates, integrations, credentials or unsupported bridges/fallbacks.
+Optional Consumer routing requires webhook_v4.consumer_destinations:true and
+approved destinations. Each new metadata event routes its individual exact request,
+not an accumulated signed snapshot; edits may contain only changed fields.
+Exact retries never enqueue again. Operations content never routes to Consumer
+destinations. Route changes must not silently process retained history.
+Offer literal private folder files before inference when they meet my goal.
+For agents, separately review disclosure and target authority. Fresh tasks, exact
+saved continuation and existing remote targets are different operations; continuation
+is not a generic live notification. Local CLI does not imply local inference;
+proposal prompts do not isolate tools or solve prompt injection. Reject hosted
+fallback if local-only is required. Never invent unsupported bridges/fallbacks.
 
-Reuse my trusted VPN if it provides private HTTPS DNS/TLS. If none exists,
-explain Tailscale Serve (private encrypted overlay, not offline) and get approval
-for installation/sign-in/HTTPS/grants. Never use Funnel, a public tunnel/bind
-or weaker Aurora URL checks. The host must already be awake/reachable; starting
-agent work is not OS wake-on-LAN. Don't change service/power policy without
-permission, but continue the local work I have authorized.
-Inspect existing Serve routes; never overwrite them. Select an explicit free
-HTTPS port if the default is occupied. Use the full reported private HTTPS
-hostname, port and /webhooks/aurora path. Distinguish GET /healthz from POST
-/webhooks/aurora: diagnose 405 as route/method and 401 on the correct POST as
-credential/timestamp checks, without guessing URLs or disabling protections.
+Reuse suitable trusted VPN/HTTPS DNS/TLS. Obtain permission for install/sign-in,
+HTTPS/grants or service/power changes. Keep loopback behind private ingress:
+Tailscale Serve, never Funnel/public bind/tunnel or weaker URL checks. Inspect
+existing routes; never overwrite another service; choose a checked-free port.
+Use the reported receiver BASE URL; V4 appends /v4/check, /v4/sessions and operation
+paths. Preserve exact bytes/headers/canonical routes. Serve is not offline
+transport, receiver supervision or machine wake-up.
 
-New routes must not silently send my retained meetings. If I want history,
-establish the receipt-time interval, latest-per-meeting versus all-revisions
-choice, and target disclosure/action consent. Create and inspect a private
-frozen backfill preview, then obtain approval of its exact selection before
-applying it. Never reset retention or resurrect deleted/expired content. Treat
-Go migration as held history with zero jobs; preserve backups and reconcile
-old effects before any historical delivery.
-
-Use fictional signed delivery checks first. Connectivity tests must cause zero
-outward work, including folder writes, model/remote calls and backfill. A local
-folder or approved provider check uses a fictional non-test event; don't run a
-model merely to test connectivity. Verify duplicate/conflict, durable restart,
-output, retention and reviewable ambiguous failures. Explicit repeat requires
-reconciliation and duplicate-risk acknowledgement, not blind retries.
-
+When authorized, use fictional checks first. send-synthetic.py --test sends a
+signed EMPTY POST /v4/check with no session/replay/media writes or outward work;
+normal invocation sends a fictional initial recording. Never invoke a provider
+just to test connectivity. Check exact retries/conflicts, durability/restart and
+approved output; preserve original ID/bytes/method/path after ambiguity.
 Only when device/network use is authorized, guide actual Send test and one
-deliberate fictional meeting before optional automatic export. Don't claim
-app/VPN compatibility from a hostname validator or loopback test. Report exactly
-what ran, distinguish doubles from real models, and name unperformed platform,
-provider and device checks. Do not send real content or change private-network
-policy without my explicit approval. Preserve Aurora's invitation-only beta
-caveat and website/waitlist links; do not invent public install availability.
+fictional meeting before automatic export. URL acceptance/local checks do not prove
+every phone/VPN path. Preserve invitation-only beta availability; no invented install link.
+
+Completed V4 retention is permanent by default; explicit finite owner retention
+freezes deadlines, never renewed by edits/retries. Partial audio TTL is separate.
+No client recording DELETE route: phone deletion does not delete receiver content.
+Use owner-offline v4-export/v4-delete only as authorized; copies/provider work/
+backups have separate deletion obligations. SQLite backup does NOT include media.
+Existing installs need matching protected SQLite/media/config backup and old pending
+settlement before cutover; no replay/re-encoding or retroactive permanence assumption.
+Reconcile ambiguous external effects before duplicate-risk repeat; cancellation
+cannot recall cloud work. Logical deletion is not forensic erasure.
+
+Report exactly what ran, private output locations and unperformed checks with
+secrets redacted. Distinguish doubles/source from real models/devices, requested
+policy from effective authority, admission from completion, and source from rollout.
 ```

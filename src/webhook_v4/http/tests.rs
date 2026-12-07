@@ -27,6 +27,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new(mode: AuthMode) -> Self {
+        Self::configured(mode, |_| {})
+    }
+    fn configured(mode: AuthMode, configure: impl FnOnce(&mut Config)) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let key = Ed25519KeyPair::from_seed_unchecked(&[71; 32]).unwrap();
         let features = Features {
@@ -42,6 +45,7 @@ impl Fixture {
             webhook_v4: Some(Settings {
                 auth_mode: mode,
                 features,
+                consumer_destinations: false,
                 retention_seconds: None,
                 upload_ttl_seconds: 300,
                 max_artifact_bytes: 1 << 22,
@@ -62,6 +66,7 @@ impl Fixture {
                 public_keys: [("fixture".into(), URL_SAFE_NO_PAD.encode(key.public_key()))].into(),
             });
         }
+        configure(&mut config);
         let owner = Store::open(&config, Mode::Apply).unwrap();
         let store = V4Store::open(&config).unwrap();
         let runtime = store.runtime().unwrap().clone();
@@ -723,4 +728,45 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
     }
     drop(f.router);
     f.background.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn consumer_check_with_approved_destinations_has_no_durable_or_export_side_effects() {
+    let fixture = Fixture::configured(AuthMode::Consumer, |config| {
+        config.webhook_v4.as_mut().unwrap().consumer_destinations = true;
+        config.destinations = vec![crate::config::Destination {
+            id: "approved-folder".into(),
+            enabled: true,
+            kind: crate::config::DestinationKind::Folder {
+                root: config
+                    .data_dir
+                    .parent()
+                    .unwrap()
+                    .join("check-must-not-export"),
+                formats: vec![crate::config::FolderFormat::OriginalJson],
+            },
+        }];
+    });
+    let before = table_rows(&fixture.runtime.config);
+    for _ in 0..2 {
+        assert_eq!(
+            fixture
+                .send(fixture.consumer("POST", "/v4/check", b""))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(table_rows(&fixture.runtime.config), before);
+    assert!(
+        !fixture
+            .runtime
+            .config
+            .data_dir
+            .parent()
+            .unwrap()
+            .join("check-must-not-export")
+            .exists()
+    );
+    fixture.background.shutdown().await.unwrap();
 }

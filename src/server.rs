@@ -174,9 +174,9 @@ async fn worker(db: Database, limit: usize, cancel: CancellationToken) -> Result
                         let outcome=if remaining<=0 {DeliveryOutcome{kind:OutcomeKind::NeedsReview,code:"deadline_before_submission".into(),result:None,external_id:None}} else {
                             tokio::select! {
                                 _=cancellation.cancelled()=>DeliveryOutcome{kind:OutcomeKind::NeedsReview,code:"shutdown_after_claim".into(),result:None,external_id:None},
-                                run=tokio::time::timeout(Duration::from_secs(remaining as u64),crate::dispatch::run(&job))=>match run {
+                                run=tokio::time::timeout(Duration::from_secs(remaining.min(3600) as u64),crate::dispatch::run(&job))=>match run {
                                     Ok(outcome)=>outcome,
-                                    Err(_)=>DeliveryOutcome{kind:OutcomeKind::NeedsReview,code:"retention_deadline".into(),result:None,external_id:None},
+                                    Err(_)=>DeliveryOutcome{kind:OutcomeKind::NeedsReview,code:if remaining>3600 {"attempt_deadline"}else{"retention_deadline"}.into(),result:None,external_id:None},
                                 }
                             }
                         };
