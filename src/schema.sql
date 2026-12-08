@@ -364,5 +364,23 @@ CREATE TRIGGER webhook_v4_audio_email BEFORE UPDATE OF user_email ON webhook_v4_
 WHEN NEW.user_email IS NOT NULL AND NEW.user_email IS NOT OLD.user_email
 BEGIN SELECT RAISE(ABORT, 'immutable V4 audio email'); END;
 
+-- Durable company outbound webhook delivery intents (default-off, Operations V4 only).
+CREATE TABLE webhook_v4_outbound (
+    delivery_id TEXT PRIMARY KEY NOT NULL,
+    event_id TEXT NOT NULL UNIQUE REFERENCES webhook_v4_events(event_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES webhook_v4_sessions(session_id) ON DELETE CASCADE,
+    target_url TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'in_flight', 'delivered', 'failed', 'cancelled')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts BETWEEN 1 AND 20),
+    due_at INTEGER NOT NULL,
+    last_status INTEGER,
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    delivered_at INTEGER
+) STRICT;
+CREATE INDEX webhook_v4_outbound_due ON webhook_v4_outbound (state, due_at);
+
 PRAGMA application_id=0x41555234;
 PRAGMA user_version=1;

@@ -559,8 +559,9 @@ impl Store {
         };
         let mut stmt=self.connection.prepare("SELECT d.delivery_id,d.receipt_id,e.event_id,d.destination_id,d.destination_revision,d.generation,CASE WHEN e.disposition='deleted' THEN 'deleted' WHEN e.expires_at<=?1 THEN 'expired' ELSE d.state END,d.attempts,d.code,d.external_id,e.expires_at,e.raw IS NOT NULL AND e.expires_at>?1,d.submission_state FROM deliveries d JOIN events e USING(receipt_id) ORDER BY e.sequence DESC,d.destination_id,d.generation DESC LIMIT 1000")?;
         let deliveries=stmt.query_map([at],|r|Ok(serde_json::json!({"delivery_id":r.get::<_,String>(0)?,"receipt_id":r.get::<_,String>(1)?,"event_id":r.get::<_,String>(2)?,"destination_id":r.get::<_,String>(3)?,"destination_revision":r.get::<_,String>(4)?,"generation":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?,"attempts":r.get::<_,i64>(7)?,"code":r.get::<_,Option<String>>(8)?,"external_id":r.get::<_,Option<String>>(9)?,"expires_at":r.get::<_,i64>(10)?,"payload_available":r.get::<_,bool>(11)?,"submission_state":r.get::<_,String>(12)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let v4_outbound = crate::enterprise_store::v4::outbound_counts_db(&self.connection)?;
         Ok(
-            serde_json::json!({"receiver_id":self.receiver_id,"config_digest":self.config.digest()?,"logical_bytes":bytes,"max_storage_bytes":self.config.max_storage_bytes,"records":records,"event_states":event_states,"pending_inflight":pending,"blocked_revision":blocked,"states":states,"deliveries":deliveries,"delivery_limit":1000,"deduplication_horizon":"original payload deadline plus metadata_retention_seconds"}),
+            serde_json::json!({"receiver_id":self.receiver_id,"config_digest":self.config.digest()?,"admission_mode":self.config.admission_mode,"logical_bytes":bytes,"max_storage_bytes":self.config.max_storage_bytes,"records":records,"event_states":event_states,"pending_inflight":pending,"blocked_revision":blocked,"states":states,"v4_outbound":v4_outbound,"deliveries":deliveries,"delivery_limit":1000,"deduplication_horizon":"original payload deadline plus metadata_retention_seconds"}),
         )
     }
 

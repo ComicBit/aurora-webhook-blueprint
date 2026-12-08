@@ -1,5 +1,5 @@
 use crate::{
-    config::Config,
+    config::{AdmissionMode, Config},
     enterprise_auth::Verifier,
     enterprise_http,
     enterprise_store::EnterpriseStore,
@@ -275,12 +275,16 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     let _cancel_on_exit = cancellation.clone().drop_guard();
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
-        .context("cannot bind loopback listener")?;
+        .context("cannot bind listener")?;
+    let active = config.admission_mode == AdmissionMode::Active;
     let app = Router::new().route(
         "/healthz",
         get(|| async { response(StatusCode::OK, "ready") }),
     );
-    let app = match secrets.clone().filter(|_| config.consumer_enabled) {
+    let app = match secrets
+        .clone()
+        .filter(|_| config.consumer_enabled && active)
+    {
         Some(secrets) => app.merge(
             Router::new()
                 .route("/webhooks/aurora", post(receive))
@@ -296,7 +300,10 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     let (app, enterprise) = if let Some(store) = enterprise_store {
         let (routes, background) =
             enterprise_http::start(store, enterprise_intake, Default::default());
-        (app.merge(routes), Some(background))
+        (
+            if active { app.merge(routes) } else { app },
+            Some(background),
+        )
     } else {
         (app, None)
     };
@@ -307,6 +314,10 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     } else {
         (app, None)
     };
+    let app = match &config.ingress_base_path {
+        Some(prefix) => Router::new().nest(prefix, app),
+        None => app,
+    };
     let mut worker = tokio::spawn(worker(
         db.clone(),
         config.max_active_deliveries,
@@ -314,7 +325,15 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
     ));
     let connections = Arc::new(Semaphore::new(config.max_connections));
     let mut tasks = JoinSet::new();
-    println!("listening on {} (private ingress only)", config.listen);
+    let bind_note = if config.allow_non_loopback_listen {
+        "non-loopback ingress enabled"
+    } else {
+        "private ingress only"
+    };
+    println!(
+        "listening on {} ({bind_note}, admission={:?})",
+        config.listen, config.admission_mode
+    );
     let mut worker_exited = false;
     let mut outcome = Ok(());
     loop {
@@ -335,8 +354,10 @@ pub async fn serve(config: Config, secrets: Option<Secrets>) -> Result<()> {
                     let mut builder=hyper::server::conn::http1::Builder::new();
                     builder.timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(5)).max_headers(100).max_buf_size(16384);
                     let connection=builder.serve_connection(TokioIo::new(stream),service);tokio::pin!(connection);
+                    let lifetime=tokio::time::sleep(Duration::from_secs(60));tokio::pin!(lifetime);
                     tokio::select! {
                         _=&mut connection=>{},
+                        _=&mut lifetime=>{connection.as_mut().graceful_shutdown();let _=tokio::time::timeout(Duration::from_secs(5),&mut connection).await;},
                         _=token.cancelled()=>{connection.as_mut().graceful_shutdown();let _=tokio::time::timeout(Duration::from_secs(20),&mut connection).await;},
                     }
                 });

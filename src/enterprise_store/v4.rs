@@ -1,9 +1,11 @@
 //! Durable V4 recording state, authenticated ownership and receiver-local retention.
 use super::*;
 use crate::webhook_v4::Failure as V4Failure;
+use crate::webhook_v4::outbound::{OutboundCounts, OutboundJob, OutboundOutcome, backoff_seconds};
 use crate::webhook_v4::wire::{AudioDescriptor, Kind, Mutation, Payload, Snapshot};
 use crate::webhook_v4::{self, AuthMode, Features, Principal, Reply, Runtime};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 pub(crate) struct V4Store {
     inner: EnterpriseStore,
@@ -99,6 +101,7 @@ fn check_identity(db: &Connection, config: &Config, require_bound: bool) -> Resu
                     retention_seconds: None,
                     upload_ttl_seconds: 86400,
                     max_artifact_bytes: 1,
+                    outbound_webhook: None,
                 });
             }
             ensure!(
@@ -305,6 +308,10 @@ fn erase_metadata(db: &Connection, id: &str, at: i64, ttl: i64, disposition: &st
     db.execute(
         "UPDATE webhook_v4_events SET raw=NULL,user_email=NULL WHERE session_id=?1 AND raw IS NOT NULL",
         [id],
+    )?;
+    db.execute(
+        "UPDATE webhook_v4_outbound SET state='cancelled',updated_at=?2,last_error=?3 WHERE session_id=?1 AND state IN ('pending','in_flight')",
+        params![id, at, disposition],
     )?;
     Ok(())
 }
@@ -672,6 +679,206 @@ impl V4Store {
         }
         result
     }
+
+    pub(crate) fn recover_inflight_outbound(&mut self, at: i64) -> Result<()> {
+        ensure!(self.inner.writable_wal()?, "V4 WAL headroom unavailable");
+        let tx = self
+            .inner
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE webhook_v4_outbound SET state=CASE WHEN attempts<max_attempts THEN 'pending' ELSE 'failed' END, due_at=?1, updated_at=?1, last_error=coalesce(last_error,'restarted_in_flight') WHERE state='in_flight'",
+            [at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn claim_outbound(&mut self, at: i64) -> Result<Option<OutboundJob>> {
+        ensure!(self.inner.writable_wal()?, "V4 WAL headroom unavailable");
+        let tx = self
+            .inner
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        loop {
+            let candidate: Option<(String, String, String, String, u32, u32)> = tx
+                .query_row(
+                    "SELECT delivery_id,event_id,session_id,target_url,attempts,max_attempts FROM webhook_v4_outbound WHERE state='pending' AND due_at<=?1 ORDER BY due_at ASC, created_at ASC, delivery_id ASC LIMIT 1",
+                    [at],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )
+                .optional()?;
+            let Some((delivery_id, event_id, session_id, target_url, attempts, max_attempts)) =
+                candidate
+            else {
+                tx.commit()?;
+                return Ok(None);
+            };
+            let event_row: Option<(u32, String, Option<String>, String, String, String, Option<Vec<u8>>, i64, String, Option<i64>)> = tx
+                .query_row(
+                    "SELECT e.revision,e.owner,e.user_email,e.body_sha256,e.method,e.path,e.raw,e.received_at,s.state,s.expires_at FROM webhook_v4_events e JOIN webhook_v4_sessions s ON s.session_id=e.session_id WHERE e.event_id=?1",
+                    [&event_id],
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                            r.get(8)?,
+                            r.get(9)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((
+                revision,
+                owner,
+                user_email,
+                body_sha256,
+                method,
+                path,
+                Some(raw_payload),
+                received_at,
+                session_state,
+                expires_at,
+            )) = event_row
+            else {
+                tx.execute(
+                    "UPDATE webhook_v4_outbound SET state='cancelled',updated_at=?2,last_error='payload_unavailable' WHERE delivery_id=?1 AND state='pending'",
+                    params![delivery_id, at],
+                )?;
+                continue;
+            };
+            if session_state != "live" || expires_at.is_some_and(|t| t <= at) {
+                tx.execute(
+                    "UPDATE webhook_v4_outbound SET state='cancelled',updated_at=?2,last_error='expired' WHERE delivery_id=?1 AND state='pending'",
+                    params![delivery_id, at],
+                )?;
+                continue;
+            }
+            if attempts >= max_attempts {
+                tx.execute(
+                    "UPDATE webhook_v4_outbound SET state='failed',updated_at=?2,last_error=coalesce(last_error,'max_attempts_reached') WHERE delivery_id=?1 AND state='pending'",
+                    params![delivery_id, at],
+                )?;
+                continue;
+            }
+            let next_attempts = attempts + 1;
+            let updated = tx.execute(
+                "UPDATE webhook_v4_outbound SET state='in_flight',attempts=?2,updated_at=?3 WHERE delivery_id=?1 AND state='pending'",
+                params![delivery_id, next_attempts, at],
+            )?;
+            if updated != 1 {
+                continue;
+            }
+            let verified_owner: Value = serde_json::from_str(&owner)?;
+            tx.commit()?;
+            return Ok(Some(OutboundJob {
+                delivery_id,
+                event_id,
+                session_id,
+                revision,
+                method,
+                path,
+                body_sha256,
+                received_at,
+                verified_owner,
+                verified_user_email: user_email,
+                raw_payload,
+                target_url,
+                attempts: next_attempts,
+            }));
+        }
+    }
+
+    pub(crate) fn finish_outbound(
+        &mut self,
+        delivery_id: &str,
+        outcome: OutboundOutcome,
+        at: i64,
+    ) -> Result<()> {
+        ensure!(self.inner.writable_wal()?, "V4 WAL headroom unavailable");
+        let tx = self
+            .inner
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(String, u32, u32)> = tx
+            .query_row(
+                "SELECT state,attempts,max_attempts FROM webhook_v4_outbound WHERE delivery_id=?1",
+                [delivery_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((state, attempts, max_attempts)) = current else {
+            tx.commit()?;
+            return Ok(());
+        };
+        if state != "in_flight" {
+            tx.commit()?;
+            return Ok(());
+        }
+        match outcome {
+            OutboundOutcome::Delivered { status } => {
+                tx.execute(
+                    "UPDATE webhook_v4_outbound SET state='delivered',last_status=?2,last_error=NULL,updated_at=?3,delivered_at=?3 WHERE delivery_id=?1 AND state='in_flight'",
+                    params![delivery_id, i64::from(status), at],
+                )?;
+            }
+            OutboundOutcome::Permanent { status, error } => {
+                tx.execute(
+                    "UPDATE webhook_v4_outbound SET state='failed',last_status=?2,last_error=?3,updated_at=?4 WHERE delivery_id=?1 AND state='in_flight'",
+                    params![delivery_id, status.map(i64::from), error, at],
+                )?;
+            }
+            OutboundOutcome::Retryable { status, error } => {
+                if attempts >= max_attempts {
+                    tx.execute(
+                        "UPDATE webhook_v4_outbound SET state='failed',last_status=?2,last_error=?3,updated_at=?4 WHERE delivery_id=?1 AND state='in_flight'",
+                        params![delivery_id, status.map(i64::from), error, at],
+                    )?;
+                } else {
+                    let next_due = at.saturating_add(backoff_seconds(attempts));
+                    tx.execute(
+                        "UPDATE webhook_v4_outbound SET state='pending',due_at=?2,last_status=?3,last_error=?4,updated_at=?5 WHERE delivery_id=?1 AND state='in_flight'",
+                        params![delivery_id, next_due, status.map(i64::from), error, at],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+pub(crate) fn outbound_counts_db(db: &Connection) -> Result<OutboundCounts> {
+    let available: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='webhook_v4_outbound' AND type='table')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !available {
+        return Ok(OutboundCounts::default());
+    }
+    let mut counts = OutboundCounts::default();
+    let mut stmt = db.prepare("SELECT state, count(*) FROM webhook_v4_outbound GROUP BY state")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let state: String = row.get(0)?;
+        let count: i64 = row.get(1)?;
+        match state.as_str() {
+            "pending" => counts.pending = count,
+            "in_flight" => counts.in_flight = count,
+            "delivered" => counts.delivered = count,
+            "failed" => counts.failed = count,
+            "cancelled" => counts.cancelled = count,
+            _ => {}
+        }
+    }
+    Ok(counts)
 }
 
 /// Receiver-verified request identity, never a claim that the derived snapshot
@@ -811,6 +1018,22 @@ fn metadata(
                 Ok::<_, anyhow::Error>(total + crate::store::Store::delivery_charge(destination)?)
             })?
     };
+    let outbound_hook = config
+        .webhook_v4
+        .as_ref()
+        .filter(|settings| settings.auth_mode == AuthMode::Operations)
+        .and_then(|settings| settings.outbound_webhook.as_ref())
+        .filter(|hook| hook.enabled);
+    if outbound_hook.is_some() {
+        let pending_outbound: u64 = db.query_row(
+            "SELECT count(*) FROM webhook_v4_outbound WHERE state IN ('pending','in_flight')",
+            [],
+            |row| nonnegative_int(row, 0),
+        )?;
+        if pending_outbound >= u64::from(config.max_pending) {
+            return Err(V4Failure::Full);
+        }
+    }
     let records = 1 + u64::from(current.is_none());
     let written = (raw.len() as u64)
         .saturating_add(snapshot.len() as u64)
@@ -840,6 +1063,13 @@ fn metadata(
         db.execute("UPDATE webhook_v4_sessions SET latest_revision=?2,action_high_water=?3,snapshot=?4,state='live',completed_at=coalesce(completed_at,?5),expires_at=?6 WHERE session_id=?1",params![p.session_id,next.revision,high_water,snapshot,at,expires_at])?;
     }
     db.execute("INSERT INTO webhook_v4_events(event_id,session_id,revision,owner,user_email,body_sha256,method,path,raw,received_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![p.event_id,p.session_id,next.revision,owner,p.user_email,p.body_sha256,operation.method,operation.path,raw.as_ref(),at])?;
+    if let Some(hook) = outbound_hook {
+        let delivery_id = Uuid::new_v4().to_string();
+        db.execute(
+            "INSERT INTO webhook_v4_outbound(delivery_id,event_id,session_id,target_url,state,attempts,max_attempts,due_at,created_at,updated_at) VALUES(?1,?2,?3,?4,'pending',0,?5,?6,?6,?6)",
+            params![delivery_id, p.event_id, p.session_id, hook.url, hook.max_attempts, at],
+        )?;
+    }
     if destination_count != 0 {
         let receipt = format!("v4:{}", p.event_id);
         let expiry = expires_at.unwrap_or(i64::MAX);

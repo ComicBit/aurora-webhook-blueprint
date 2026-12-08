@@ -49,6 +49,7 @@ impl Fixture {
                 retention_seconds: None,
                 upload_ttl_seconds: 300,
                 max_artifact_bytes: 1 << 22,
+                outbound_webhook: None,
             }),
             ..Config::default()
         };
@@ -943,6 +944,65 @@ async fn consumer_readiness_keeps_the_person_free_five_field_contract() {
         json!({"version":4,"state":"ready","auth_mode":"consumer",
         "binding_sha256":f.runtime.binding_sha256,"chunk_size":1048576})
     );
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn admission_modes_and_early_auth_rejection_work_as_configured() {
+    use crate::config::AdmissionMode;
+    // QualificationOnly allows authenticated POST /v4/check but holds DATA with 503.
+    let f = Fixture::configured(AuthMode::Operations, |cfg| {
+        cfg.admission_mode = AdmissionMode::QualificationOnly;
+    });
+    let check_claims = f.claims("POST", "/v4/check", b"");
+    let (check_status, check_body) = f
+        .send(f.operations("POST", "/v4/check", b"", &check_claims))
+        .await;
+    assert_eq!(check_status, StatusCode::OK);
+    assert_eq!(check_body["attribution_version"], 1);
+
+    let session_body = serde_json::to_vec(&json!({
+        "version": 4,
+        "event_id": EVENT,
+        "session_id": SESSION,
+        "revision": 1,
+        "duration_seconds": 5
+    }))
+    .unwrap();
+    let data_claims = f.claims("POST", "/v4/sessions", &session_body);
+    let (data_status, data_body) = f
+        .send(f.operations("POST", "/v4/sessions", &session_body, &data_claims))
+        .await;
+    assert_eq!(data_status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(data_body["error"], "maintenance");
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
+
+    // HealthOnly holds even POST /v4/check with 503.
+    let f = Fixture::configured(AuthMode::Operations, |cfg| {
+        cfg.admission_mode = AdmissionMode::HealthOnly;
+    });
+    let check_claims = f.claims("POST", "/v4/check", b"");
+    let (status, body) = f
+        .send(f.operations("POST", "/v4/check", b"", &check_claims))
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "maintenance");
+    drop(f.router);
+    f.background.shutdown().await.unwrap();
+
+    // Missing Authorization header is rejected early with 401 before body processing.
+    let f = Fixture::new(AuthMode::Operations);
+    let unauth_req = HttpRequest::builder()
+        .method("POST")
+        .uri("/v4/sessions")
+        .header("content-type", "application/json")
+        .body(Body::from(session_body))
+        .unwrap();
+    let (unauth_status, unauth_body) = f.send(unauth_req).await;
+    assert_eq!(unauth_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(unauth_body["error"], "unauthorized");
     drop(f.router);
     f.background.shutdown().await.unwrap();
 }

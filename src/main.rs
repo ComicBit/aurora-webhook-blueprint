@@ -54,7 +54,11 @@ enum Command {
     },
     /// Check local destination configuration, without calling a model or remote endpoint.
     Doctor,
-    Serve,
+    Serve {
+        /// Apply the reviewed configuration on startup before binding (for container/PaaS deploys).
+        #[arg(long)]
+        apply_approved: bool,
+    },
     /// Redacted status; safe to inspect while the daemon is running.
     Status,
     List {
@@ -180,7 +184,7 @@ fn start(cli: Cli) -> Result<()> {
         }
         return Ok(());
     }
-    if matches!(cli.command, Command::Serve | Command::Doctor) {
+    if matches!(cli.command, Command::Serve { .. } | Command::Doctor) {
         let variables = env_file::read(&cli.config, cli.env_file.as_deref())?;
         // SAFETY: this is synchronous process startup, before constructing Tokio or
         // spawning any threads. The complete file and all entries were validated
@@ -214,15 +218,38 @@ async fn run(cli: Cli) -> Result<()> {
             )
         }
         Command::Doctor => {
-            let checks:Vec<_>=cfg.destinations.iter().map(|d| {
+            let mut checks:Vec<_>=cfg.destinations.iter().map(|d| {
                 let check=dispatch::preflight(d);
                 serde_json::json!({"destination_id":d.id,"enabled":d.enabled,"local_preflight":if check.is_ok(){"passed"}else{"failed"},"note":check.err().map(|e|e.to_string()),"live_provider_validation":"not_run"})
             }).collect();
+            if let Some(hook) = cfg
+                .webhook_v4
+                .as_ref()
+                .and_then(|v4| v4.outbound_webhook.as_ref())
+            {
+                let check = hook.validate().and_then(|()| {
+                    if hook.enabled {
+                        webhook_v4::outbound::OutboundSecret::load(&hook.secret_env).map(|_| ())
+                    } else {
+                        Ok(())
+                    }
+                });
+                checks.push(serde_json::json!({
+                    "destination_id": "v4_outbound_webhook",
+                    "enabled": hook.enabled,
+                    "local_preflight": if check.is_ok() { "passed" } else { "failed" },
+                    "note": check.err().map(|e| e.to_string()),
+                    "live_provider_validation": "not_run"
+                }));
+            }
             print_json(
                 &serde_json::json!({"checks":checks,"network_or_inference_calls":0,"note":"Local inspection is not actual agent policy, authentication or app/VPN delivery proof."}),
             )
         }
-        Command::Serve => {
+        Command::Serve { apply_approved } => {
+            if apply_approved {
+                let _ = Store::open(&cfg, Mode::Apply)?;
+            }
             let needs_consumer_key = cfg.consumer_enabled
                 || cfg
                     .webhook_v4

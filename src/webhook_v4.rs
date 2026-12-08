@@ -1,6 +1,7 @@
 //! Unified recording protocol. Authentication varies; payloads and durable state do not.
 pub(crate) mod auth;
 pub(crate) mod http;
+pub(crate) mod outbound;
 pub(crate) mod wire;
 
 pub(crate) const ATTRIBUTION_VERSION: u8 = 1;
@@ -47,6 +48,46 @@ impl Features {
     }
 }
 
+fn default_outbound_timeout() -> u64 {
+    15
+}
+
+fn default_outbound_max_attempts() -> u32 {
+    8
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OutboundWebhook {
+    #[serde(default)]
+    pub(crate) enabled: bool,
+    pub(crate) url: String,
+    pub(crate) secret_env: String,
+    #[serde(default = "default_outbound_timeout")]
+    pub(crate) timeout_seconds: u64,
+    #[serde(default = "default_outbound_max_attempts")]
+    pub(crate) max_attempts: u32,
+}
+
+impl OutboundWebhook {
+    pub(crate) fn validate(&self) -> Result<()> {
+        outbound::validate_target_url(&self.url)?;
+        ensure!(
+            crate::config::env_name(&self.secret_env),
+            "outbound_webhook.secret_env must be a non-AURORA uppercase environment variable name"
+        );
+        ensure!(
+            (1..=60).contains(&self.timeout_seconds),
+            "outbound_webhook.timeout_seconds must be 1..=60"
+        );
+        ensure!(
+            (1..=20).contains(&self.max_attempts),
+            "outbound_webhook.max_attempts must be 1..=20"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
@@ -61,6 +102,8 @@ pub(crate) struct Settings {
     pub(crate) upload_ttl_seconds: i64,
     #[serde(default = "artifact_limit")]
     pub(crate) max_artifact_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) outbound_webhook: Option<OutboundWebhook>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -88,18 +131,26 @@ impl Settings {
         );
         match self.auth_mode {
             AuthMode::Consumer => ensure!(
-                config.enterprise().is_none() && !self.features.audio && !self.features.sales,
-                "Consumer V4 requires its own inbox and cannot enable audio or business sales"
+                config.enterprise().is_none()
+                    && !self.features.audio
+                    && !self.features.sales
+                    && self.outbound_webhook.is_none(),
+                "Consumer V4 requires its own inbox and cannot enable audio, business sales or company outbound webhooks"
             ),
-            AuthMode::Operations => ensure!(
-                config.enterprise().is_some()
-                    && !self.consumer_destinations
-                    && !config
-                        .destinations
-                        .iter()
-                        .any(|destination| destination.enabled),
-                "Operations V4 requires pinned Enterprise identity and forbids destination routing"
-            ),
+            AuthMode::Operations => {
+                ensure!(
+                    config.enterprise().is_some()
+                        && !self.consumer_destinations
+                        && !config
+                            .destinations
+                            .iter()
+                            .any(|destination| destination.enabled),
+                    "Operations V4 requires pinned Enterprise identity and forbids destination routing"
+                );
+                if let Some(hook) = &self.outbound_webhook {
+                    hook.validate()?;
+                }
+            }
         }
         Ok(())
     }

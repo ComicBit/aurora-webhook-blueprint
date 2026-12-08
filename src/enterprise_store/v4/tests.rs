@@ -53,6 +53,7 @@ impl Fixture {
                 retention_seconds: retention,
                 upload_ttl_seconds: 10,
                 max_artifact_bytes: 8 << 20,
+                outbound_webhook: None,
             }),
             enterprise_local_v1: Some(EnterpriseConfig {
                 org_id: "test-org".into(),
@@ -1993,4 +1994,117 @@ fn serving_an_unsupported_database_fails_before_any_runtime_work() {
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn outbound_webhook_atomic_enqueue_retry_restart_dedup_erasure_and_queue_full() {
+    use crate::webhook_v4::{OutboundWebhook, outbound::OutboundOutcome};
+    let hook = OutboundWebhook {
+        enabled: true,
+        url: "https://n8n.example.com/webhook/aurora-v4".into(),
+        secret_env: "N8N_WEBHOOK_SECRET".into(),
+        timeout_seconds: 15,
+        max_attempts: 3,
+    };
+    let Fixture {
+        config,
+        _owner,
+        _temp,
+    } = Fixture::configured(None, |cfg| {
+        cfg.max_pending = 2;
+        cfg.webhook_v4.as_mut().unwrap().outbound_webhook = Some(hook.clone());
+    });
+    let mut store = V4Store::open(&config).unwrap();
+    let make_session = |sid: u128, eid: u128| {
+        json!({
+            "version": 4,
+            "event_id": id(eid),
+            "session_id": id(sid),
+            "revision": 1,
+            "duration_seconds": 12
+        })
+    };
+
+    // 1. Accept initial session -> atomically enqueues 1 outbound intent with verified user_email.
+    let create_req = request("POST", "/v4/sessions", make_session(1, 1));
+    let mut create_p = principal(&store, &create_req, &id(1), 10);
+    create_p.session_id = id(1);
+    create_p.user_email = Some("alice@company.example".into());
+    let reply = store.execute(create_req, create_p, 10).unwrap();
+    assert!(reply.created);
+
+    // 2. Exact duplicate retry -> must NOT enqueue a second outbound intent.
+    let dup_req = request("POST", "/v4/sessions", make_session(1, 1));
+    let mut dup_p = principal(&store, &dup_req, &id(1), 11);
+    dup_p.session_id = id(1);
+    dup_p.user_email = Some("alice@company.example".into());
+    let dup_reply = store.execute(dup_req, dup_p, 11).unwrap();
+    assert!(!dup_reply.created);
+    let counts = outbound_counts_db(&store.inner.db).unwrap();
+    assert_eq!(counts.pending, 1);
+
+    // 3. Claim -> crash/restart -> recover_inflight_outbound preserves stable delivery_id.
+    let first_claim = store.claim_outbound(12).unwrap().unwrap();
+    assert_eq!(
+        first_claim.verified_user_email.as_deref(),
+        Some("alice@company.example")
+    );
+    assert_eq!(first_claim.target_url, hook.url);
+    assert_eq!(first_claim.attempts, 1);
+    assert_eq!(outbound_counts_db(&store.inner.db).unwrap().in_flight, 1);
+    store.recover_inflight_outbound(13).unwrap();
+    assert_eq!(outbound_counts_db(&store.inner.db).unwrap().pending, 1);
+    let second_claim = store.claim_outbound(13).unwrap().unwrap();
+    assert_eq!(second_claim.delivery_id, first_claim.delivery_id);
+    assert_eq!(second_claim.attempts, 2);
+
+    // 4. Retryable 503 backs off, then 200 completes as delivered.
+    store
+        .finish_outbound(
+            &second_claim.delivery_id,
+            OutboundOutcome::Retryable {
+                status: Some(503),
+                error: "http_503".into(),
+            },
+            14,
+        )
+        .unwrap();
+    assert!(store.claim_outbound(15).unwrap().is_none());
+    let third_claim = store.claim_outbound(30).unwrap().unwrap();
+    assert_eq!(third_claim.delivery_id, first_claim.delivery_id);
+    assert_eq!(third_claim.attempts, 3);
+    store
+        .finish_outbound(
+            &third_claim.delivery_id,
+            OutboundOutcome::Delivered { status: 200 },
+            31,
+        )
+        .unwrap();
+    assert_eq!(outbound_counts_db(&store.inner.db).unwrap().delivered, 1);
+
+    // 5. Queue-full admission refusal (max_pending = 2) and erasure cancellation.
+    let s2 = request("POST", "/v4/sessions", make_session(2, 2));
+    let mut p2 = principal(&store, &s2, &id(2), 32);
+    p2.session_id = id(2);
+    p2.user_email = Some("bob@company.example".into());
+    store.execute(s2, p2, 32).unwrap();
+
+    let s3 = request("POST", "/v4/sessions", make_session(3, 3));
+    let mut p3 = principal(&store, &s3, &id(3), 33);
+    p3.session_id = id(3);
+    p3.user_email = Some("carol@company.example".into());
+    store.execute(s3, p3, 33).unwrap();
+
+    // 3rd pending event must fail closed with Full (HTTP 507) before storing.
+    let s4 = request("POST", "/v4/sessions", make_session(4, 4));
+    let mut p4 = principal(&store, &s4, &id(4), 34);
+    p4.session_id = id(4);
+    p4.user_email = Some("dave@company.example".into());
+    assert!(matches!(store.execute(s4, p4, 34), Err(V4Failure::Full)));
+
+    // Erasing session 2 cancels its pending outbound intent.
+    store.delete(&id(2), 35).unwrap();
+    let after_erase = outbound_counts_db(&store.inner.db).unwrap();
+    assert_eq!(after_erase.cancelled, 1);
+    assert_eq!(after_erase.pending, 1);
 }

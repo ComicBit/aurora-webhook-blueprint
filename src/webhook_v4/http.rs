@@ -1,48 +1,103 @@
 use super::{
-    Failure, Principal, Reply, Request, Runtime,
+    AuthMode, Failure, Principal, Reply, Request, Runtime,
     auth::{Auth, Verified, single},
+    outbound::{self, OutboundJob, OutboundOutcome, OutboundSecret},
     wire::{Kind, Operation, Payload},
 };
-use crate::{enterprise_http::Clock, enterprise_store::v4::V4Store, intake::Secrets};
+use crate::{
+    config::AdmissionMode, enterprise_http::Clock, enterprise_store::v4::V4Store, intake::Secrets,
+};
 use axum::{
     Json, Router,
     body::{Body, to_bytes},
     extract::State,
-    http::{Request as HttpRequest, StatusCode, header},
+    http::{HeaderMap, Request as HttpRequest, StatusCode, header},
     response::{IntoResponse, Response},
     routing::any,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, oneshot},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot},
     task::JoinHandle,
 };
+use tokio_util::sync::CancellationToken;
 
-struct Job {
-    request: Request,
-    principal: Principal,
-    reply: oneshot::Sender<Result<Reply, Failure>>,
-    _permit: OwnedSemaphorePermit,
+enum StoreCommand {
+    Execute {
+        request: Box<Request>,
+        principal: Box<Principal>,
+        reply: oneshot::Sender<Result<Reply, Failure>>,
+        _permit: OwnedSemaphorePermit,
+    },
+    ClaimOutbound {
+        reply: oneshot::Sender<anyhow::Result<Option<OutboundJob>>>,
+    },
+    FinishOutbound {
+        delivery_id: String,
+        outcome: OutboundOutcome,
+        reply: oneshot::Sender<anyhow::Result<()>>,
+    },
 }
+
+struct RateLimiter {
+    rate_per_sec: f64,
+    capacity: f64,
+    state: Mutex<(f64, Instant)>,
+}
+
+impl RateLimiter {
+    fn new(max_rps: u32) -> Self {
+        let rate = f64::from(max_rps.max(1));
+        let capacity = (rate * 2.0).max(2.0);
+        Self {
+            rate_per_sec: rate,
+            capacity,
+            state: Mutex::new((capacity, Instant::now())),
+        }
+    }
+
+    fn allow(&self) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(guard.1).as_secs_f64();
+        guard.0 = (guard.0 + elapsed * self.rate_per_sec).min(self.capacity);
+        guard.1 = now;
+        if guard.0 >= 1.0 {
+            guard.0 -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[derive(Clone)]
 struct App {
     runtime: Runtime,
     auth: Arc<Auth>,
-    tx: mpsc::SyncSender<Job>,
+    tx: mpsc::SyncSender<StoreCommand>,
     permits: Arc<Semaphore>,
+    limiter: Arc<RateLimiter>,
+    outbound_notify: Option<Arc<Notify>>,
     clock: Clock,
 }
 pub(crate) struct Background {
+    cancel: CancellationToken,
+    outbound_task: Option<JoinHandle<()>>,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
-    _tx: mpsc::SyncSender<Job>,
+    _tx: mpsc::SyncSender<StoreCommand>,
 }
 impl Background {
     pub(crate) async fn shutdown(mut self) -> anyhow::Result<()> {
+        self.cancel.cancel();
+        if let Some(outbound) = self.outbound_task.take() {
+            let _ = outbound.await;
+        }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -57,11 +112,29 @@ pub(crate) fn start(
 ) -> anyhow::Result<(Router, Background)> {
     let runtime = store.runtime().cloned();
     let auth = runtime.clone().map(|r| Auth::new(r, secrets)).transpose()?;
+    let outbound_cfg = runtime
+        .as_ref()
+        .filter(|r| r.settings().auth_mode == AuthMode::Operations)
+        .and_then(|r| r.settings().outbound_webhook.as_ref())
+        .filter(|hook| hook.enabled)
+        .cloned();
+    let outbound_secret = outbound_cfg
+        .as_ref()
+        .map(|hook| OutboundSecret::load(&hook.secret_env))
+        .transpose()?
+        .map(Arc::new);
+    if outbound_cfg.is_some() {
+        store.recover_inflight_outbound(clock.now())?;
+    }
     let slots = runtime
         .as_ref()
         .map_or(1, |r| r.config.max_concurrent_requests);
-    let (tx, rx) = mpsc::sync_channel::<Job>(slots);
+    let max_rps = runtime
+        .as_ref()
+        .map_or(60, |r| r.config.max_requests_per_second);
+    let (tx, rx) = mpsc::sync_channel::<StoreCommand>(slots.saturating_add(4));
     let (stop, mut stopping) = oneshot::channel();
+    let store_clock = clock;
     let task = tokio::task::spawn_blocking(move || {
         let mut maintenance = Instant::now();
         let mut drain = false;
@@ -70,32 +143,67 @@ pub(crate) fn start(
                 drain = true;
             }
             if Instant::now() >= maintenance {
-                if store.expire(clock.now()).is_err() {
+                if store.expire(store_clock.now()).is_err() {
                     eprintln!("V4 retention cleanup unavailable");
                 }
                 maintenance = Instant::now() + Duration::from_secs(1);
             }
-            let job = if drain {
+            let cmd = if drain {
                 match rx.try_recv() {
-                    Ok(job) => job,
+                    Ok(cmd) => cmd,
                     Err(_) => break,
                 }
             } else {
                 match rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(job) => job,
+                    Ok(cmd) => cmd,
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             };
-            let at = clock.now();
-            let result = if job.principal.exp <= at {
-                Err(Failure::Unauthorized)
-            } else {
-                store.execute(job.request, job.principal, at)
-            };
-            let _ = job.reply.send(result);
+            let at = store_clock.now();
+            match cmd {
+                StoreCommand::Execute {
+                    request,
+                    principal,
+                    reply,
+                    _permit,
+                } => {
+                    let result = if principal.exp <= at {
+                        Err(Failure::Unauthorized)
+                    } else {
+                        store.execute(*request, *principal, at)
+                    };
+                    let _ = reply.send(result);
+                }
+                StoreCommand::ClaimOutbound { reply } => {
+                    let _ = reply.send(store.claim_outbound(at));
+                }
+                StoreCommand::FinishOutbound {
+                    delivery_id,
+                    outcome,
+                    reply,
+                } => {
+                    let _ = reply.send(store.finish_outbound(&delivery_id, outcome, at));
+                }
+            }
         }
     });
+    let cancel = CancellationToken::new();
+    let (outbound_notify, outbound_task) = match (outbound_cfg, outbound_secret) {
+        (Some(hook), Some(secret)) => {
+            let notify = Arc::new(Notify::new());
+            let task = tokio::spawn(run_outbound_worker(
+                tx.clone(),
+                secret,
+                hook.timeout_seconds,
+                clock,
+                notify.clone(),
+                cancel.clone(),
+            ));
+            (Some(notify), Some(task))
+        }
+        _ => (None, None),
+    };
     let router = match (runtime, auth) {
         (Some(runtime), Some(auth)) => Router::new()
             .route("/v4", any(handle))
@@ -106,6 +214,8 @@ pub(crate) fn start(
                 auth: Arc::new(auth),
                 tx: tx.clone(),
                 permits: Arc::new(Semaphore::new(slots)),
+                limiter: Arc::new(RateLimiter::new(max_rps)),
+                outbound_notify,
                 clock,
             }),
         _ => Router::new(),
@@ -113,11 +223,68 @@ pub(crate) fn start(
     Ok((
         router,
         Background {
+            cancel,
+            outbound_task,
             stop: Some(stop),
             task,
             _tx: tx,
         },
     ))
+}
+
+async fn run_outbound_worker(
+    tx: mpsc::SyncSender<StoreCommand>,
+    secret: Arc<OutboundSecret>,
+    timeout_seconds: u64,
+    clock: Clock,
+    notify: Arc<Notify>,
+    cancel: CancellationToken,
+) {
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            _ = notify.notified() => {}
+            _ = tick.tick() => {}
+        }
+        loop {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if tx
+                .try_send(StoreCommand::ClaimOutbound { reply: reply_tx })
+                .is_err()
+            {
+                break;
+            }
+            let job = match reply_rx.await {
+                Ok(Ok(Some(job))) => job,
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) | Err(_) => {
+                    eprintln!("V4 outbound queue claim unavailable");
+                    break;
+                }
+            };
+            let outcome = tokio::select! {
+                _ = cancel.cancelled() => return,
+                result = outbound::deliver(&job, &secret, timeout_seconds, clock.now()) => result,
+            };
+            let (done_tx, done_rx) = oneshot::channel();
+            if tx
+                .send(StoreCommand::FinishOutbound {
+                    delivery_id: job.delivery_id,
+                    outcome,
+                    reply: done_tx,
+                })
+                .is_err()
+            {
+                return;
+            }
+            let _ = done_rx.await;
+        }
+    }
 }
 fn protect(mut response: Response) -> Response {
     response.headers_mut().insert(
@@ -136,8 +303,25 @@ fn error(status: StatusCode, code: &'static str) -> Response {
         response
             .headers_mut()
             .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    } else if status == StatusCode::SERVICE_UNAVAILABLE {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, header::HeaderValue::from_static("30"));
     }
     response
+}
+
+fn has_expected_credential_headers(mode: AuthMode, headers: &HeaderMap) -> bool {
+    match mode {
+        AuthMode::Operations => single(headers, "authorization")
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|token| !token.is_empty()),
+        AuthMode::Consumer => {
+            single(headers, "webhook-id").is_some()
+                && single(headers, "webhook-timestamp").is_some()
+                && single(headers, "webhook-signature").is_some()
+        }
+    }
 }
 fn failure(f: Failure) -> Response {
     let (status, code) = match f {
@@ -155,12 +339,23 @@ fn failure(f: Failure) -> Response {
     error(status, code)
 }
 async fn handle(State(app): State<App>, request: HttpRequest<Body>) -> Response {
+    if app.runtime.config.admission_mode == AdmissionMode::HealthOnly {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "maintenance");
+    }
+    if !app.limiter.allow() {
+        return error(StatusCode::TOO_MANY_REQUESTS, "busy");
+    }
     if request.uri().query().is_some() {
         return failure(Failure::Invalid);
     }
     let Some(operation) = Operation::parse(request.method().as_str(), request.uri().path()) else {
         return failure(Failure::Invalid);
     };
+    if app.runtime.config.admission_mode == AdmissionMode::QualificationOnly
+        && operation.kind != Kind::Check
+    {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "maintenance");
+    }
     let (parts, body) = request.into_parts();
     for name in parts.headers.keys() {
         if parts.headers.get_all(name).iter().count() != 1 {
@@ -172,6 +367,9 @@ async fn handle(State(app): State<App>, request: HttpRequest<Body>) -> Response 
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_content_encoding",
         );
+    }
+    if !has_expected_credential_headers(app.runtime.settings().auth_mode, &parts.headers) {
+        return failure(Failure::Unauthorized);
     }
     let empty = matches!(
         operation.kind,
@@ -244,9 +442,9 @@ async fn handle(State(app): State<App>, request: HttpRequest<Body>) -> Response 
         Verified::Data(principal) => principal,
     };
     let (reply, rx) = oneshot::channel();
-    match app.tx.try_send(Job {
-        request,
-        principal,
+    match app.tx.try_send(StoreCommand::Execute {
+        request: Box::new(request),
+        principal: Box::new(principal),
         reply,
         _permit: permit,
     }) {
@@ -257,17 +455,24 @@ async fn handle(State(app): State<App>, request: HttpRequest<Body>) -> Response 
         }
     }
     match rx.await {
-        Ok(Ok(reply)) => protect(
-            (
-                if reply.created {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                },
-                Json(reply.body),
+        Ok(Ok(reply)) => {
+            if reply.created
+                && let Some(notify) = &app.outbound_notify
+            {
+                notify.notify_one();
+            }
+            protect(
+                (
+                    if reply.created {
+                        StatusCode::CREATED
+                    } else {
+                        StatusCode::OK
+                    },
+                    Json(reply.body),
+                )
+                    .into_response(),
             )
-                .into_response(),
-        ),
+        }
         Ok(Err(f)) => failure(f),
         Err(_) => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
     }

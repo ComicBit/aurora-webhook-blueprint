@@ -7,11 +7,49 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AdmissionMode {
+    #[default]
+    Active,
+    QualificationOnly,
+    HealthOnly,
+}
+
+fn is_active_mode(value: &AdmissionMode) -> bool {
+    *value == AdmissionMode::Active
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn default_max_rps() -> u32 {
+    60
+}
+
+fn is_default_max_rps(value: &u32) -> bool {
+    *value == default_max_rps()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub schema_version: u32,
     pub listen: SocketAddr,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_non_loopback_listen: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub listen_port_from_env: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingress_base_path: Option<String>,
+    #[serde(default, skip_serializing_if = "is_active_mode")]
+    pub admission_mode: AdmissionMode,
+    #[serde(
+        default = "default_max_rps",
+        skip_serializing_if = "is_default_max_rps"
+    )]
+    pub max_requests_per_second: u32,
     pub data_dir: PathBuf,
     pub retention_seconds: i64,
     pub metadata_retention_seconds: i64,
@@ -37,6 +75,11 @@ impl Default for Config {
         Self {
             schema_version: 1,
             listen: "127.0.0.1:8787".parse().unwrap(),
+            allow_non_loopback_listen: false,
+            listen_port_from_env: false,
+            ingress_base_path: None,
+            admission_mode: AdmissionMode::Active,
+            max_requests_per_second: default_max_rps(),
             data_dir: "data".into(),
             retention_seconds: 604800,
             metadata_retention_seconds: 2592000,
@@ -263,6 +306,16 @@ impl Config {
             .read_to_end(&mut raw)?;
         ensure!(raw.len() <= 65536, "configuration exceeds 64KiB");
         let mut config: Self = serde_json::from_slice(&raw).context("invalid configuration")?;
+        if config.listen_port_from_env
+            && let Ok(port_str) = std::env::var("PORT")
+            && !port_str.is_empty()
+        {
+            let port: u16 = port_str
+                .parse()
+                .context("PORT environment variable must be a valid port number")?;
+            ensure!(port != 0, "PORT environment variable must not be 0");
+            config.listen.set_port(port);
+        }
         if config.data_dir.is_relative() {
             config.data_dir = std::env::current_dir()?
                 .join(path)
@@ -296,8 +349,27 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema_version == 1, "unsupported configuration schema");
         ensure!(
-            self.listen.ip().is_loopback() && self.listen.port() != 0,
-            "listen must be a literal loopback address and port"
+            self.listen.port() != 0
+                && (self.allow_non_loopback_listen || self.listen.ip().is_loopback()),
+            "listen must be a literal loopback address and port unless allow_non_loopback_listen is true"
+        );
+        if let Some(prefix) = &self.ingress_base_path {
+            ensure!(
+                prefix.starts_with('/')
+                    && prefix.len() >= 2
+                    && prefix.len() <= 128
+                    && !prefix.ends_with('/')
+                    && !prefix.contains("//")
+                    && !prefix.contains("..")
+                    && prefix.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.')
+                    }),
+                "ingress_base_path must be a clean canonical path prefix without trailing slash"
+            );
+        }
+        ensure!(
+            (1..=10_000).contains(&self.max_requests_per_second),
+            "invalid max_requests_per_second"
         );
         ensure!(self.data_dir.is_absolute(), "data_dir must be absolute");
         ensure!(
@@ -306,7 +378,10 @@ impl Config {
         );
         let enterprise = self.enterprise();
         ensure!(
-            self.consumer_enabled || enterprise.is_some() || self.webhook_v4.is_some(),
+            self.admission_mode == AdmissionMode::HealthOnly
+                || self.consumer_enabled
+                || enterprise.is_some()
+                || self.webhook_v4.is_some(),
             "at least one webhook intake must be enabled"
         );
         if let Some((_, settings)) = enterprise {
@@ -554,5 +629,26 @@ mod tests {
         );
         config.webhook_v4.as_mut().unwrap().consumer_destinations = true;
         assert_ne!(config.digest().unwrap(), approved);
+    }
+
+    #[test]
+    fn allows_opt_in_non_loopback_and_ingress_prefix_and_health_only_mode() {
+        let mut c = Config {
+            data_dir: "/private/data".into(),
+            consumer_enabled: false,
+            admission_mode: AdmissionMode::HealthOnly,
+            listen: "0.0.0.0:10000".parse().unwrap(),
+            allow_non_loopback_listen: true,
+            ingress_base_path: Some("/aurora-sync".into()),
+            ..Default::default()
+        };
+        assert!(c.validate().is_ok());
+        c.ingress_base_path = Some("/aurora-sync/".into());
+        assert!(c.validate().is_err());
+        c.ingress_base_path = Some("/aurora/../sync".into());
+        assert!(c.validate().is_err());
+        c.ingress_base_path = None;
+        c.allow_non_loopback_listen = false;
+        assert!(c.validate().is_err());
     }
 }
