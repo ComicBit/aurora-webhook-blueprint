@@ -33,7 +33,8 @@ pub(crate) struct Features {
     pub(crate) summary: bool,
     #[serde(rename = "notes.action_items")]
     pub(crate) action_items: bool,
-    #[serde(rename = "business.sales")]
+    // Keep the historical serialized setting stable for approved binding digests.
+    #[serde(default, rename = "business.sales")]
     pub(crate) sales: bool,
 }
 

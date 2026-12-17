@@ -49,7 +49,7 @@ local-only is required. Hermes also needs endpoint/tools/telemetry/egress review
 
 Use Rust 1.98/Cargo and the actual `config.example.json`. It disables old intake,
 selects V4 Consumer with transcript/title/summary/action items permitted and
-audio/sales disabled, and defaults to `destinations: []`.
+audio disabled, and defaults to `destinations: []`.
 Every supplied or cleared field needs its own permission; select only needed
 fields. One authentication mode per inbox, never personal/company fallback.
 

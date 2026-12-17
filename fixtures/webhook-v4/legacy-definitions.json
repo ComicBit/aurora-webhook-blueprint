@@ -1,0 +1,649 @@
+{
+  "Amount": {
+    "type": "string",
+    "pattern": "^(?:0|[1-9][0-9]{0,18})(?:\\.[0-9]{1,9})?(?![\\s\\S])",
+    "description": "Unsigned canonical decimal string: at most 19 integral and 9 fractional digits; no exponent, sign or leading zero. No implicit scale conversion."
+  },
+  "Currency": {
+    "type": "string",
+    "pattern": "^[A-Z]{3}(?![\\s\\S])",
+    "minLength": 3,
+    "maxLength": 3,
+    "description": "Three uppercase ASCII letters; ISO-shaped, not a currency registry lookup."
+  },
+  "Sale": {
+    "type": "object",
+    "properties": {
+      "completed": {
+        "type": "boolean"
+      },
+      "amount": {
+        "$ref": "#/$defs/Amount"
+      },
+      "currency": {
+        "$ref": "#/$defs/Currency"
+      }
+    },
+    "required": [
+      "completed"
+    ],
+    "additionalProperties": false,
+    "dependentRequired": {
+      "amount": [
+        "currency"
+      ],
+      "currency": [
+        "amount"
+      ]
+    },
+    "allOf": [
+      {
+        "if": {
+          "required": [
+            "amount"
+          ]
+        },
+        "then": {
+          "properties": {
+            "completed": {
+              "const": true
+            }
+          }
+        }
+      }
+    ],
+    "description": "An answered sale. An unknown/skipped sale is omitted entirely from the initial extensions; do not invent false or zero. Amount/currency are both absent or both present, and may be present only when completed is true."
+  },
+  "SalesPatch": {
+    "type": "object",
+    "properties": {
+      "event_id": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "revision": {
+        "$ref": "#/$defs/Revision"
+      },
+      "completed": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "amount": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Amount"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "currency": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Currency"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "event_id",
+      "revision"
+    ],
+    "additionalProperties": false,
+    "anyOf": [
+      {
+        "required": [
+          "completed"
+        ]
+      },
+      {
+        "required": [
+          "amount"
+        ]
+      },
+      {
+        "required": [
+          "currency"
+        ]
+      }
+    ],
+    "allOf": [
+      {
+        "if": {
+          "required": [
+            "amount"
+          ],
+          "properties": {
+            "amount": {
+              "type": "null"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "currency"
+          ],
+          "properties": {
+            "currency": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "required": [
+            "currency"
+          ],
+          "properties": {
+            "currency": {
+              "type": "null"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "amount"
+          ],
+          "properties": {
+            "amount": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "required": [
+            "completed"
+          ],
+          "properties": {
+            "completed": {
+              "type": "null"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "amount",
+            "currency"
+          ],
+          "properties": {
+            "amount": {
+              "type": "null"
+            },
+            "currency": {
+              "type": "null"
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "required": [
+            "completed"
+          ],
+          "properties": {
+            "completed": {
+              "const": false
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "amount": {
+              "type": "null"
+            },
+            "currency": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    ],
+    "description": "At least one field. Omitted fields retain state. Amount/currency nulls must be paired. Exactly completed:null, amount:null, currency:null removes the entire sale. Otherwise the resulting sale must have completed:boolean and a valid optional amount/currency pair; creating a previously absent sale requires completed. A single non-null amount/currency patch can be valid using its retained counterpart."
+  },
+  "Extensions": {
+    "type": "object",
+    "properties": {
+      "business.sales": {
+        "$ref": "#/$defs/Sale"
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "Features": {
+    "type": "object",
+    "properties": {
+      "recording.transcript": {
+        "type": "boolean"
+      },
+      "recording.audio": {
+        "type": "boolean"
+      },
+      "notes.title": {
+        "type": "boolean"
+      },
+      "notes.summary": {
+        "type": "boolean"
+      },
+      "notes.action_items": {
+        "type": "boolean"
+      },
+      "business.sales": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "recording.transcript",
+      "recording.audio",
+      "notes.title",
+      "notes.summary",
+      "notes.action_items",
+      "business.sales"
+    ],
+    "additionalProperties": false
+  },
+  "OperationsDataClaims": {
+    "type": "object",
+    "properties": {
+      "v": {
+        "const": 2
+      },
+      "contract_version": {
+        "const": 4
+      },
+      "iss": {
+        "type": "string"
+      },
+      "aud": {
+        "type": "string"
+      },
+      "org_id": {
+        "$ref": "#/$defs/TrustName"
+      },
+      "receiver_id": {
+        "$ref": "#/$defs/TrustName"
+      },
+      "method": {
+        "enum": [
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE",
+          "GET"
+        ]
+      },
+      "path": {
+        "type": "string",
+        "pattern": "^/v4/sessions(?:/[^?#%\\s]+)?(?![\\s\\S])"
+      },
+      "body_sha256": {
+        "$ref": "#/$defs/Sha256"
+      },
+      "scopes": {
+        "enum": [
+          [
+            "manifest"
+          ],
+          [
+            "manifest",
+            "outcome"
+          ],
+          [
+            "audio"
+          ]
+        ]
+      },
+      "jti": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "iat": {
+        "$ref": "#/$defs/UnixSeconds"
+      },
+      "nbf": {
+        "$ref": "#/$defs/UnixSeconds"
+      },
+      "exp": {
+        "$ref": "#/$defs/UnixSeconds",
+        "minimum": 1
+      },
+      "user_id": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "user_email": {
+        "$ref": "#/$defs/VerifiedUserEmail"
+      },
+      "session_id": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "event_id": {
+        "$ref": "#/$defs/Uuid"
+      },
+      "features": {
+        "$ref": "#/$defs/Features"
+      },
+      "binding_sha256": {
+        "$ref": "#/$defs/Sha256"
+      }
+    },
+    "required": [
+      "v",
+      "contract_version",
+      "iss",
+      "aud",
+      "org_id",
+      "receiver_id",
+      "method",
+      "path",
+      "body_sha256",
+      "scopes",
+      "jti",
+      "iat",
+      "nbf",
+      "exp",
+      "user_id",
+      "user_email",
+      "session_id",
+      "event_id",
+      "features",
+      "binding_sha256"
+    ],
+    "additionalProperties": false,
+    "allOf": [
+      {
+        "$ref": "#/$defs/OperationsTrust"
+      },
+      {
+        "anyOf": [
+          {
+            "properties": {
+              "method": {
+                "const": "POST"
+              },
+              "path": {
+                "pattern": "^/v4/sessions(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PUT"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/transcript(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PATCH"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/speakers/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PATCH"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "POST"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PATCH"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "DELETE"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/notes/action\\-items/(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)(?![\\s\\S])"
+              },
+              "scopes": {
+                "enum": [
+                  [
+                    "manifest"
+                  ],
+                  [
+                    "manifest",
+                    "outcome"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PATCH"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/extensions/business\\.sales(?![\\s\\S])"
+              },
+              "scopes": {
+                "const": [
+                  "manifest",
+                  "outcome"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "POST"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio(?![\\s\\S])"
+              },
+              "scopes": {
+                "const": [
+                  "audio"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "GET"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio(?![\\s\\S])"
+              },
+              "scopes": {
+                "const": [
+                  "audio"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "PUT"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio/chunks/(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615|0)(?![\\s\\S])"
+              },
+              "scopes": {
+                "const": [
+                  "audio"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "method": {
+                "const": "POST"
+              },
+              "path": {
+                "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/audio/complete(?![\\s\\S])"
+              },
+              "scopes": {
+                "const": [
+                  "audio"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "if": {
+          "properties": {
+            "scopes": {
+              "not": {
+                "const": [
+                  "audio"
+                ]
+              }
+            }
+          }
+        },
+        "then": {
+          "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "features": {
+                    "properties": {
+                      "business.sales": {
+                        "const": true
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "path": {
+                    "pattern": "/extensions/business\\.sales(?![\\s\\S])"
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "scopes": {
+                "const": [
+                  "manifest",
+                  "outcome"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "scopes": {
+                "const": [
+                  "manifest"
+                ]
+              }
+            }
+          }
+        }
+      }
+    ],
+    "description": "Decoded DATA proof. Every value is server-resolved/signed, never body identity. Exact method/path/body digest and identity must match the request; binding_sha256 must equal the current approved binding. Audio scopes are [audio]; metadata scopes are [manifest,outcome] whenever business.sales permission is true or for the sales route, otherwise [manifest]. All six feature permissions are explicit; supplied/cleared fields require corresponding effective permission. Pinned trust, proof time window, replay, ownership and state checks remain mandatory."
+  }
+}

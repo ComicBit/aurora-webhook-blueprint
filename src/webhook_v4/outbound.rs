@@ -190,6 +190,13 @@ pub(crate) fn validate_target_url(raw: &str) -> Result<Url> {
 pub(crate) fn build_envelope(job: &OutboundJob) -> Result<Vec<u8>> {
     let payload: Value = serde_json::from_slice(&job.raw_payload)
         .context("retained V4 payload is not valid JSON")?;
+    // A previous receiver may already have queued the exact legacy event.
+    // Never sign a redacted substitute under the original delivery identity.
+    anyhow::ensure!(
+        !job.path.ends_with("/extensions/business.sales")
+            && payload.pointer("/extensions/business.sales").is_none(),
+        "retired V4 extension cannot be forwarded"
+    );
     serde_json::to_vec(&json!({
         "schema_version": 1,
         "delivery_id": job.delivery_id,
@@ -406,6 +413,14 @@ mod tests {
                 }),
             )
             .route(
+                "/timeout",
+                post(|| async { std::future::pending::<axum::http::StatusCode>().await }),
+            )
+            .route(
+                "/empty",
+                post(|| async { axum::http::StatusCode::NO_CONTENT }),
+            )
+            .route(
                 "/flaky",
                 post(|State(counter): State<Arc<AtomicUsize>>| async move {
                     if counter.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -493,6 +508,26 @@ mod tests {
         );
         assert_eq!(parsed["payload"]["duration_seconds"], 12);
 
+        drop(received);
+        let bounded = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let stalled = Url::parse(&format!("http://{addr}/timeout")).unwrap();
+        assert_eq!(
+            send_signed(&bounded, &stalled, &job, &secret, 1700000011).await,
+            OutboundOutcome::Retryable {
+                status: None,
+                error: "timeout".into(),
+            }
+        );
+        let empty = Url::parse(&format!("http://{addr}/empty")).unwrap();
+        assert_eq!(
+            send_signed(&client, &empty, &job, &secret, 1700000012).await,
+            OutboundOutcome::Delivered { status: 204 }
+        );
+
         let flaky1 = send_signed(
             &client,
             &Url::parse(&format!("http://{addr}/flaky")).unwrap(),
@@ -550,6 +585,12 @@ mod tests {
             }
         );
 
+        let mut legacy = job;
+        legacy.raw_payload = br#"{"extensions":{"business.sales":{"completed":true}}}"#.to_vec();
+        assert!(build_envelope(&legacy).is_err());
+        legacy.path.push_str("/extensions/business.sales");
+        legacy.raw_payload = br#"{"completed":false}"#.to_vec();
+        assert!(build_envelope(&legacy).is_err());
         server.abort();
     }
 }

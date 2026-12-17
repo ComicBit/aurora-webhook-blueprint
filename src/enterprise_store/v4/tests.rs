@@ -2025,6 +2025,24 @@ fn outbound_webhook_atomic_enqueue_retry_restart_dedup_erasure_and_queue_full() 
         })
     };
 
+    // An approved legacy retry is durable and idempotent, but never forwarded.
+    let mut legacy = make_session(9, 9);
+    legacy["extensions"] = json!({"business.sales":{"completed":true}});
+    let mut receipt = None;
+    for at in [8, 9] {
+        let req = request("POST", "/v4/sessions", legacy.clone());
+        let mut p = principal(&store, &req, &id(9), at);
+        p.session_id = id(9);
+        p.user_email = Some("user@example.test".into());
+        let reply = store.execute(req, p, at).unwrap();
+        assert_eq!(reply.created, at == 8);
+        if let Some(first) = receipt {
+            assert_eq!(reply.body, first);
+        }
+        receipt = Some(reply.body);
+    }
+    assert!(store.claim_outbound(9).unwrap().is_none());
+
     // 1. Accept initial session -> atomically enqueues 1 outbound intent with verified user_email.
     let create_req = request("POST", "/v4/sessions", make_session(1, 1));
     let mut create_p = principal(&store, &create_req, &id(1), 10);

@@ -360,7 +360,7 @@ fn published_example_requests_produce_the_documented_recording_state() {
     )
     .unwrap();
     let (mut current, mut high) = mutation(create).apply(None, 0).unwrap();
-    let cases: [(&str, &str, &[u8]); 8] = [
+    let cases: [(&str, &str, &[u8]); 6] = [
         (
             "PATCH",
             "notes",
@@ -387,16 +387,6 @@ fn published_example_requests_produce_the_documented_recording_state() {
             include_bytes!("../../../examples/webhook-v4/action-remove.json"),
         ),
         (
-            "PATCH",
-            "extensions/business.sales",
-            include_bytes!("../../../examples/webhook-v4/sales-update.json"),
-        ),
-        (
-            "PATCH",
-            "extensions/business.sales",
-            include_bytes!("../../../examples/webhook-v4/sales-clear.json"),
-        ),
-        (
             "PUT",
             "transcript",
             include_bytes!("../../../examples/webhook-v4/transcript-replacement.json"),
@@ -421,16 +411,9 @@ fn published_example_requests_produce_the_documented_recording_state() {
                     .completed
             );
         }
-        if current.revision == 7 {
-            let sale = current.extensions.as_ref().unwrap().sales.as_ref().unwrap();
-            assert_eq!(sale.amount.as_deref(), Some("123.45"));
-            assert_eq!(sale.currency.as_deref(), Some("PLN"));
-        }
-        if current.revision == 8 {
-            assert!(current.extensions.is_none());
-        }
     }
-    assert_eq!(current.revision, 9);
+    assert_eq!(current.revision, 7);
+    assert!(current.extensions.is_none());
     assert_eq!(high, 1);
     assert_eq!(current.speakers.as_ref().unwrap()["2"], "Sam");
     assert_eq!(

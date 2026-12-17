@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aurora.local.invalid/schema/webhook.schema.json",
-  "title": "Aurora current webhook contract (V4)",
+  "title": "Aurora webhook contract (V4, profile 4.1)",
   "$comment": "Source authority: src/webhook_v4/wire.rs, src/webhook_v4/http.rs, src/webhook_v4/auth.rs and src/enterprise_store/v4.rs. This is the sole public current wire schema; internal drain formats are not public alternatives.",
   "description": "Company meeting JSON and approved audio go directly from the app to the customer's receiver, not to Aurora Business Hub. The Hub is the Aurora-hosted account/authorization service (internal Operations mode); it handles identity and request metadata, not meeting-content storage. Validate an initial recording at the root, or select the named $defs for other requests, receipts and decoded authentication claims. Enable date-time format assertions and use exact decimal numbers. JSON Schema describes JSON values, not raw request bytes: it cannot detect duplicate keys, signed/negative-zero or integer-vs-fraction/exponent lexemes, bound number exponent magnitude, verify signatures/digests, compare fields or array ordering/ID uniqueness, enforce byte-size/media/header multiplicity rules, or enforce stateful revisions, permissions, replay, retention and immutable audio. Receiver validation remains authoritative; schema success is not delivery/authentication/activation success.",
   "x-validation-limitations": [
     "Raw decimal lexemes: no binary-float round trip; millisecond grid and 9007199254740991-millisecond limit are mathematical constraints here, with lexical restrictions enforced by the receiver.",
     "Duplicate JSON object keys and integer token syntax are not represented in the JSON Schema data model.",
-    "Cross-field timing/order, speaker union cardinality, action ID uniqueness and effective retained sale values require receiver validation.",
+    "Cross-field timing/order, speaker union cardinality, action ID uniqueness require receiver validation.",
     "HTTP absence of a body is not JSON null. Empty-body operations have no requestBody in OpenAPI.",
     "Authentication and all state-dependent admission/idempotency/revision/audio constraints require the receiver."
   ],
@@ -218,67 +218,9 @@
       "required": [],
       "additionalProperties": false
     },
-    "Amount": {
-      "type": "string",
-      "pattern": "^(?:0|[1-9][0-9]{0,18})(?:\\.[0-9]{1,9})?(?![\\s\\S])",
-      "description": "Unsigned canonical decimal string: at most 19 integral and 9 fractional digits; no exponent, sign or leading zero. No implicit scale conversion."
-    },
-    "Currency": {
-      "type": "string",
-      "pattern": "^[A-Z]{3}(?![\\s\\S])",
-      "minLength": 3,
-      "maxLength": 3,
-      "description": "Three uppercase ASCII letters; ISO-shaped, not a currency registry lookup."
-    },
-    "Sale": {
-      "type": "object",
-      "properties": {
-        "completed": {
-          "type": "boolean"
-        },
-        "amount": {
-          "$ref": "#/$defs/Amount"
-        },
-        "currency": {
-          "$ref": "#/$defs/Currency"
-        }
-      },
-      "required": [
-        "completed"
-      ],
-      "additionalProperties": false,
-      "dependentRequired": {
-        "amount": [
-          "currency"
-        ],
-        "currency": [
-          "amount"
-        ]
-      },
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "amount"
-            ]
-          },
-          "then": {
-            "properties": {
-              "completed": {
-                "const": true
-              }
-            }
-          }
-        }
-      ],
-      "description": "An answered sale. An unknown/skipped sale is omitted entirely from the initial extensions; do not invent false or zero. Amount/currency are both absent or both present, and may be present only when completed is true."
-    },
     "Extensions": {
       "type": "object",
       "properties": {
-        "business.sales": {
-          "$ref": "#/$defs/Sale"
-        }
       },
       "required": [],
       "additionalProperties": false
@@ -589,160 +531,6 @@
       ],
       "additionalProperties": false,
       "description": "DELETE requires this signed JSON body. The item must exist. There is no recording DELETE route."
-    },
-    "SalesPatch": {
-      "type": "object",
-      "properties": {
-        "event_id": {
-          "$ref": "#/$defs/Uuid"
-        },
-        "revision": {
-          "$ref": "#/$defs/Revision"
-        },
-        "completed": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "amount": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Amount"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "currency": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Currency"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "event_id",
-        "revision"
-      ],
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "required": [
-            "completed"
-          ]
-        },
-        {
-          "required": [
-            "amount"
-          ]
-        },
-        {
-          "required": [
-            "currency"
-          ]
-        }
-      ],
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "amount"
-            ],
-            "properties": {
-              "amount": {
-                "type": "null"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "currency"
-            ],
-            "properties": {
-              "currency": {
-                "type": "null"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "currency"
-            ],
-            "properties": {
-              "currency": {
-                "type": "null"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "amount"
-            ],
-            "properties": {
-              "amount": {
-                "type": "null"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "completed"
-            ],
-            "properties": {
-              "completed": {
-                "type": "null"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "amount",
-              "currency"
-            ],
-            "properties": {
-              "amount": {
-                "type": "null"
-              },
-              "currency": {
-                "type": "null"
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "completed"
-            ],
-            "properties": {
-              "completed": {
-                "const": false
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "amount": {
-                "type": "null"
-              },
-              "currency": {
-                "type": "null"
-              }
-            }
-          }
-        }
-      ],
-      "description": "At least one field. Omitted fields retain state. Amount/currency nulls must be paired. Exactly completed:null, amount:null, currency:null removes the entire sale. Otherwise the resulting sale must have completed:boolean and a valid optional amount/currency pair; creating a previously absent sale requires completed. A single non-null amount/currency patch can be valid using its retained counterpart."
     },
     "ArtifactLength": {
       "type": "integer",
@@ -1126,9 +914,6 @@
         },
         "notes.action_items": {
           "type": "boolean"
-        },
-        "business.sales": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1136,8 +921,7 @@
         "recording.audio",
         "notes.title",
         "notes.summary",
-        "notes.action_items",
-        "business.sales"
+        "notes.action_items"
       ],
       "additionalProperties": false
     },
@@ -1332,10 +1116,6 @@
               "manifest"
             ],
             [
-              "manifest",
-              "outcome"
-            ],
-            [
               "audio"
             ]
           ]
@@ -1411,10 +1191,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1432,10 +1208,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1453,10 +1225,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1474,10 +1242,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1495,10 +1259,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1516,10 +1276,6 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
                   ]
                 }
@@ -1537,27 +1293,7 @@
                   "enum": [
                     [
                       "manifest"
-                    ],
-                    [
-                      "manifest",
-                      "outcome"
                     ]
-                  ]
-                }
-              }
-            },
-            {
-              "properties": {
-                "method": {
-                  "const": "PATCH"
-                },
-                "path": {
-                  "pattern": "^/v4/sessions/(?!00000000-0000-0000-0000-000000000000(?:/|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/extensions/business\\.sales(?![\\s\\S])"
-                },
-                "scopes": {
-                  "const": [
-                    "manifest",
-                    "outcome"
                   ]
                 }
               }
@@ -1623,65 +1359,9 @@
               }
             }
           ]
-        },
-        {
-          "if": {
-            "properties": {
-              "scopes": {
-                "not": {
-                  "const": [
-                    "audio"
-                  ]
-                }
-              }
-            }
-          },
-          "then": {
-            "if": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "features": {
-                      "properties": {
-                        "business.sales": {
-                          "const": true
-                        }
-                      }
-                    }
-                  }
-                },
-                {
-                  "properties": {
-                    "path": {
-                      "pattern": "/extensions/business\\.sales(?![\\s\\S])"
-                    }
-                  }
-                }
-              ]
-            },
-            "then": {
-              "properties": {
-                "scopes": {
-                  "const": [
-                    "manifest",
-                    "outcome"
-                  ]
-                }
-              }
-            },
-            "else": {
-              "properties": {
-                "scopes": {
-                  "const": [
-                    "manifest"
-                  ]
-                }
-              }
-            }
-          }
         }
       ],
-      "description": "Decoded DATA proof. Every value is server-resolved/signed, never body identity. Exact method/path/body digest and identity must match the request; binding_sha256 must equal the current approved binding. Audio scopes are [audio]; metadata scopes are [manifest,outcome] whenever business.sales permission is true or for the sales route, otherwise [manifest]. All six feature permissions are explicit; supplied/cleared fields require corresponding effective permission. Pinned trust, proof time window, replay, ownership and state checks remain mandatory."
+      "description": "Decoded DATA proof. Every value is server-resolved/signed, never body identity. Exact method/path/body digest and identity must match the request; binding_sha256 must equal the current approved binding. Audio scopes are [audio]; metadata scopes are [manifest]. All five feature permissions are explicit; supplied/cleared fields require corresponding effective permission. Pinned trust, proof time window, replay, ownership and state checks remain mandatory."
     }
   }
 }
