@@ -663,8 +663,30 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
         let (status, duplicate) = f.send(send_legacy(&proof)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(receipt, duplicate);
+        let patch_event = "b2345678-1234-4234-8234-123456789abc";
+        let patch_path = format!("/v4/sessions/{SESSION}/extensions/business.sales");
+        let patch = serde_json::to_vec(&json!({
+            "event_id": patch_event, "revision": 2, "completed": true
+        }))
+        .unwrap();
+        let mut grant = f.claims("PATCH", &patch_path, &patch);
+        grant["event_id"] = json!(patch_event);
+        let send_patch = |grant: &Value| f.operations("PATCH", &patch_path, &patch, grant);
+        grant["jti"] = json!("c2345678-1234-4234-8234-123456789abc");
+        assert_eq!(f.send(send_patch(&grant)).await.0, StatusCode::UNAUTHORIZED);
+        grant["scopes"] = json!(["manifest", "outcome"]);
+        grant["jti"] = json!("d2345678-1234-4234-8234-123456789abc");
+        let (status, accepted) = f.send(send_patch(&grant)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(accepted["body_sha256"], hex::encode(Sha256::digest(&patch)));
+        assert_eq!(accepted["revision"], 2);
+        grant["jti"] = json!("e2345678-1234-4234-8234-123456789abc");
+        let (status, replay) = f.send(send_patch(&grant)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(replay, accepted);
+
         let note_event = "a2345678-1234-4234-8234-123456789abc";
-        let notes=serde_json::to_vec(&json!({"event_id":note_event,"revision":2,"summary":"Notes arrive while audio is uploading."})).unwrap();
+        let notes=serde_json::to_vec(&json!({"event_id":note_event,"revision":3,"summary":"Notes arrive while audio is uploading."})).unwrap();
         let note_path = format!("/v4/sessions/{SESSION}/notes");
         let (status, metadata) = f
             .send(request(
@@ -672,7 +694,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
             ))
             .await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(metadata["revision"], 2);
+        assert_eq!(metadata["revision"], 3);
         assert_eq!(
             f.send(request(
                 "PUT",
@@ -762,7 +784,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
                 |r| r.get::<_, u32>(0)
             )
             .unwrap(),
-            2
+            3
         );
     }
     drop(f.router);

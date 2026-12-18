@@ -397,8 +397,8 @@ mod tests {
 
     #[tokio::test]
     async fn signed_envelope_delivery_and_redirect_and_retry_classification() {
-        let secret =
-            OutboundSecret::from_bytes(b"n8n-downstream-hmac-secret-9999".to_vec()).unwrap();
+        const TEST_KEY: &[u8] = &[b'a'; 32];
+        let secret = OutboundSecret::from_bytes(TEST_KEY.to_vec()).unwrap();
         let captured: Arc<Mutex<Vec<(HeaderMap, Bytes)>>> = Arc::new(Mutex::new(Vec::new()));
         let attempts = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
@@ -407,6 +407,15 @@ mod tests {
                 post({
                     let captured = captured.clone();
                     move |headers: HeaderMap, body: Bytes| async move {
+                        let mut mac = HmacSha256::new_from_slice(TEST_KEY).unwrap();
+                        mac.update(headers["x-aurora-timestamp"].as_bytes());
+                        mac.update(b".");
+                        mac.update(&body);
+                        let signature = headers["x-aurora-signature"].to_str().unwrap();
+                        let tag = hex::decode(signature.strip_prefix("sha256=").unwrap()).unwrap();
+                        if mac.verify_slice(&tag).is_err() {
+                            return axum::http::StatusCode::UNAUTHORIZED;
+                        }
                         captured.lock().await.push((headers, body));
                         axum::http::StatusCode::OK
                     }
@@ -439,10 +448,6 @@ mod tests {
                         [("location", "https://example.com/")],
                     )
                 }),
-            )
-            .route(
-                "/unauthorized",
-                post(|| async { axum::http::StatusCode::UNAUTHORIZED }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -569,11 +574,12 @@ mod tests {
             }
         );
 
+        let wrong_key = OutboundSecret::from_bytes(vec![b'b'; 32]).unwrap();
         let unauth = send_signed(
             &client,
-            &Url::parse(&format!("http://{addr}/unauthorized")).unwrap(),
+            &Url::parse(&job.target_url).unwrap(),
             &job,
-            &secret,
+            &wrong_key,
             1700000014,
         )
         .await;
@@ -585,6 +591,7 @@ mod tests {
             }
         );
 
+        assert_eq!(captured.lock().await.len(), 1);
         let mut legacy = job;
         legacy.raw_payload = br#"{"extensions":{"business.sales":{"completed":true}}}"#.to_vec();
         assert!(build_envelope(&legacy).is_err());

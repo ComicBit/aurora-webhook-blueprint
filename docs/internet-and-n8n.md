@@ -48,7 +48,14 @@ Resume interrupted managed uploads from authenticated status, not a local guess.
 Deduplicate by verified owner and event ID with digest, or artifact and chunk
 index with digest. Keep downstream deduplication durable across worker restarts.
 
-For example, n8n returning 503 after local commit leaves the managed receipt
+For example, a direct 202 for a notes edit says nothing about an interrupted
+audio upload. A managed client that times out after a metadata commit can
+retry the same operation with fresh authorization and verify the matching
+200 replay receipt. A downstream 204 ends forwarding even if a later workflow
+step fails. Before enabling forwarding, test durable deduplication and reconcile
+any missing revisions from the [profile migration](webhook-v4.md#profile-41-migration).
+
+An n8n response of 503 after local commit leaves the managed receipt
 valid. Transport errors, timeouts before response, 408, 429 and 5xx are retried
 within the attempt limit. Redirects and other non-2xx (including 401 for a bad
 signature) are permanent failures. Inspect failed deliveries separately. There
@@ -96,7 +103,7 @@ Set `N8N_WEBHOOK_SECRET` (at least 16 bytes; never prefixed with `AURORA_`) in y
     "org_id": "...",
     "user_id": "..."
   },
-  "verified_user_email": "alice@your-company.com",
+  "verified_user_email": "uploader@example.invalid",
   "payload": { "...": "exact accepted V4 JSON body" }
 }
 ```
