@@ -581,6 +581,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
     let mut f = Fixture::new(AuthMode::Operations);
     let mut config = f.runtime.config.clone();
     config.webhook_v4.as_mut().unwrap().features.audio = true;
+    config.webhook_v4.as_mut().unwrap().features.sales = true;
     drop(f.router);
     f.background.shutdown().await.unwrap();
     drop(f._owner);
@@ -598,6 +599,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
                        audio: bool,
                        range: Option<&str>| {
             let mut claims = f.claims(method, path, body);
+            claims["features"].as_object_mut().unwrap().remove("business.sales");
             claims["event_id"] = json!(event);
             claims["scopes"] = if audio {
                 json!(["audio"])
@@ -627,7 +629,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
         let audio_path = format!("/v4/sessions/{SESSION}/audio");
         let chunk_path = format!("{audio_path}/chunks/0");
         let complete_path = format!("{audio_path}/complete");
-        let descriptor=serde_json::to_vec(&json!({"artifact_id":artifact,"length":3,"sha256":hex::encode(Sha256::digest(b"abc")),"media_type":"audio/wav"})).unwrap();
+        let descriptor=serde_json::to_vec(&json!({"artifact_id":artifact,"length":3,"sha256":hex::encode(Sha256::digest(b"\x00\xff\x80")),"media_type":"audio/wav"})).unwrap();
         let (status, init) = f
             .send(request(
                 "POST",
@@ -646,21 +648,45 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
                 .0,
             StatusCode::CONFLICT
         );
-        assert_eq!(
-            f.send(request(
-                "POST",
-                "/v4/sessions",
-                &initial(),
-                EVENT,
-                false,
-                None
-            ))
-            .await
-            .0,
-            StatusCode::CREATED
-        );
+        // Drain a signed prior-profile create, then continue with current grants.
+        let mut legacy: Value = serde_json::from_slice(&initial()).unwrap();
+        legacy["extensions"] = json!({"business.sales":{"completed":false}});
+        let raw = serde_json::to_vec(&legacy).unwrap();
+        let mut proof = f.claims("POST", "/v4/sessions", &raw);
+        proof["scopes"] = json!(["manifest", "outcome"]);
+        let send_legacy = |proof: &Value| f.operations("POST", "/v4/sessions", &raw, proof);
+        let (status, receipt) = f.send(send_legacy(&proof)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(receipt["body_sha256"], hex::encode(Sha256::digest(&raw)));
+        assert!(receipt.get("extensions").is_none());
+        proof["jti"] = json!("12345678-1234-4234-8234-123456789abc");
+        let (status, duplicate) = f.send(send_legacy(&proof)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(receipt, duplicate);
+        let patch_event = "b2345678-1234-4234-8234-123456789abc";
+        let patch_path = format!("/v4/sessions/{SESSION}/extensions/business.sales");
+        let patch = serde_json::to_vec(&json!({
+            "event_id": patch_event, "revision": 2, "completed": true
+        }))
+        .unwrap();
+        let mut grant = f.claims("PATCH", &patch_path, &patch);
+        grant["event_id"] = json!(patch_event);
+        let send_patch = |grant: &Value| f.operations("PATCH", &patch_path, &patch, grant);
+        grant["jti"] = json!("c2345678-1234-4234-8234-123456789abc");
+        assert_eq!(f.send(send_patch(&grant)).await.0, StatusCode::UNAUTHORIZED);
+        grant["scopes"] = json!(["manifest", "outcome"]);
+        grant["jti"] = json!("d2345678-1234-4234-8234-123456789abc");
+        let (status, accepted) = f.send(send_patch(&grant)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(accepted["body_sha256"], hex::encode(Sha256::digest(&patch)));
+        assert_eq!(accepted["revision"], 2);
+        grant["jti"] = json!("e2345678-1234-4234-8234-123456789abc");
+        let (status, replay) = f.send(send_patch(&grant)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(replay, accepted);
+
         let note_event = "a2345678-1234-4234-8234-123456789abc";
-        let notes=serde_json::to_vec(&json!({"event_id":note_event,"revision":2,"summary":"Notes arrive while audio is uploading."})).unwrap();
+        let notes=serde_json::to_vec(&json!({"event_id":note_event,"revision":3,"summary":"Notes arrive while audio is uploading."})).unwrap();
         let note_path = format!("/v4/sessions/{SESSION}/notes");
         let (status, metadata) = f
             .send(request(
@@ -668,12 +694,12 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
             ))
             .await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(metadata["revision"], 2);
+        assert_eq!(metadata["revision"], 3);
         assert_eq!(
             f.send(request(
                 "PUT",
                 &chunk_path,
-                b"abc",
+                b"\x00\xff\x80",
                 artifact,
                 true,
                 Some("bytes 0-1/3")
@@ -687,11 +713,32 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(before["received_bytes"], 0);
+        assert_eq!(before["state"], "uploading");
+        let (status, incomplete) = f
+            .send(request("POST", &complete_path, b"", artifact, true, None))
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_ne!(incomplete["state"], "complete");
+        let mut rejected = request(
+            "PUT",
+            &chunk_path,
+            b"\x00\xff\x80",
+            artifact,
+            true,
+            Some("bytes 0-2/3"),
+        );
+        let token = rejected.headers()["authorization"].to_str().unwrap();
+        let signed = token.rsplit_once('.').unwrap().0;
+        let invalid = format!("{signed}.{}", URL_SAFE_NO_PAD.encode([0; 64]));
+        rejected.headers_mut().insert("authorization", invalid.parse().unwrap());
+        assert_eq!(f.send(rejected).await.0, StatusCode::UNAUTHORIZED);
+        let (_, unchanged) = f.send(request("GET", &audio_path, b"", artifact, true, None)).await;
+        assert_eq!(unchanged, before);
         let (status, chunk) = f
             .send(request(
                 "PUT",
                 &chunk_path,
-                b"abc",
+                b"\x00\xff\x80",
                 artifact,
                 true,
                 Some("bytes 0-2/3"),
@@ -699,11 +746,12 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(chunk["received_bytes"], 3);
+        assert_eq!(chunk["state"], "uploading");
         assert_eq!(
             f.send(request(
                 "PUT",
                 &chunk_path,
-                b"abc",
+                b"\x00\xff\x80",
                 artifact,
                 true,
                 Some("bytes 0-2/3")
@@ -717,6 +765,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
             .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(complete["state"], "complete");
+        assert_eq!(complete["sha256"], hex::encode(Sha256::digest(b"\x00\xff\x80")));
         assert!(complete["expires_at"].is_null());
         let (status, retry) = f
             .send(request("POST", &complete_path, b"", artifact, true, None))
@@ -735,7 +784,7 @@ async fn authenticated_audio_routes_resume_without_consuming_or_blocking_metadat
                 |r| r.get::<_, u32>(0)
             )
             .unwrap(),
-            2
+            3
         );
     }
     drop(f.router);

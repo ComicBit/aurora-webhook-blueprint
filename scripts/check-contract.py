@@ -128,7 +128,6 @@ def check_documents(schema, spec):
         ("post", "/v4/sessions/{session}/notes/action-items"),
         ("patch", "/v4/sessions/{session}/notes/action-items/{item}"),
         ("delete", "/v4/sessions/{session}/notes/action-items/{item}"),
-        ("patch", "/v4/sessions/{session}/extensions/business.sales"),
         ("post", "/v4/sessions/{session}/audio"),
         ("get", "/v4/sessions/{session}/audio"),
         ("put", "/v4/sessions/{session}/audio/chunks/{index}"),
@@ -287,7 +286,7 @@ def main():
     for definition, patch in (("NotesPatch", {"title": None}), ("NotesPatch", {"summary": ""}),
                               ("ActionPatch", {"completed": False}), ("ActionPatch", {"text": "  "})):
         validate(definition, {**META, **patch})
-    for definition in ("NotesPatch", "ActionPatch", "SalesPatch"):
+    for definition in ("NotesPatch", "ActionPatch"):
         validate(definition, META, False, "empty content patch")
         validate(definition, {**META, "unknown": True}, False)
     for field in ("text", "completed"):
@@ -296,6 +295,12 @@ def main():
     validate("ActionRemove", META)
     validate("ActionRemove", {**META, "text": "x"}, False)
     validate("ActionAdd", {**META, "id": 2147483647, "text": "", "completed": False})
+    validate("SessionCreate", {**shell, "extensions": {"business.sales": {"completed": True}}}, False)
+    legacy = load(ROOT / "fixtures/webhook-v4/legacy-definitions.json")
+    current_defs = schema["$defs"]
+    schema["$defs"] = {**current_defs, **legacy}
+    validators.clear()
+    validate("SessionCreate", {**shell, "extensions": {"business.sales": {"completed": True}}})
     for amount in ("0", "0.00", "9223372036854775807", "9999999999999999999.123456789"):
         validate("Sale", {"completed": True, "amount": amount, "currency": "PLN"})
     for amount in ("-1", "+1", "01", "1e3", "1.", ".1", "1.1234567890", "10000000000000000000", "1\n"):
@@ -318,6 +323,8 @@ def main():
                   {"amount": None}, {"currency": None}, {"amount": None, "currency": "PLN"},
                   {"completed": False, "amount": "1"}, {"amount": "01"}, {"currency": "pln"}):
         validate("SalesPatch", {**META, **patch}, False)
+    schema["$defs"] = current_defs
+    validators.clear()
     descriptor = {"artifact_id": ARTIFACT, "length": 1, "sha256": HASH, "media_type": "audio/mp4"}
     validate("AudioInit", descriptor)
     validate("AudioInit", {**descriptor, "length": 1099511627776, "media_type": "audio/wav"})
@@ -427,6 +434,9 @@ def main():
                  "/v4/sessions/00000000-0000-0000-0000-000000000000/audio"):
         validate("OperationsDataClaims", {**data_claims, "path": path}, False)
     sales_features = {**features, "business.sales": True}
+    validate("OperationsDataClaims", {**data_claims, "features": sales_features, "scopes": ["manifest", "outcome"]}, False)
+    schema["$defs"] = {**current_defs, **legacy}
+    validators.clear()
     validate("OperationsDataClaims", {**data_claims, "features": sales_features, "scopes": ["manifest", "outcome"]})
     validate("OperationsDataClaims", {**data_claims, "features": sales_features}, False)
     sales_claims = {**data_claims, "method": "PATCH",

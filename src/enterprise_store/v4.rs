@@ -982,6 +982,8 @@ fn metadata(
         .as_ref()
         .and_then(|s| s.snapshot.as_ref())
         .map_or(0, |s| s.len() as u64);
+    // Drain approved legacy bytes locally; never rewrite a signed event or forward it.
+    let legacy = mutation.required_features().sales;
     let (next, high_water) = mutation.apply(prior, current.as_ref().map_or(0, |s| s.high_water))?;
     let snapshot = serde_json::to_vec(&next).map_err(anyhow::Error::from)?;
     // Only this event's verified bytes may leave the inbox. The accumulated
@@ -1021,6 +1023,7 @@ fn metadata(
     let outbound_hook = config
         .webhook_v4
         .as_ref()
+        .filter(|_| !legacy)
         .filter(|settings| settings.auth_mode == AuthMode::Operations)
         .and_then(|settings| settings.outbound_webhook.as_ref())
         .filter(|hook| hook.enabled);

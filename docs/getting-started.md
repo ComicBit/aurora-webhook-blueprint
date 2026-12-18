@@ -35,7 +35,7 @@ target/release/aurora-webhook --config config.local.json plan
 The example binds to `127.0.0.1:8787`; `./data` is relative to the config file.
 It disables the old intake with `consumer_enabled:false`, selects V4 Consumer
 authentication, and explicitly permits transcript, title, summary and action
-items. Audio and sales are disabled. Keep `destinations: []` for storage only.
+items. Audio is disabled. Keep `destinations: []` for storage only.
 Each field needs its own permission; disable anything you do not need.
 
 Keep config, data and exports outside shared/synced folders. Managed paths
