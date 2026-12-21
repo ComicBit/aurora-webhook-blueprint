@@ -190,6 +190,13 @@ pub(crate) fn validate_target_url(raw: &str) -> Result<Url> {
 pub(crate) fn build_envelope(job: &OutboundJob) -> Result<Vec<u8>> {
     let payload: Value = serde_json::from_slice(&job.raw_payload)
         .context("retained V4 payload is not valid JSON")?;
+    // A previous receiver may already have queued the exact legacy event.
+    // Never sign a redacted substitute under the original delivery identity.
+    anyhow::ensure!(
+        !job.path.ends_with("/extensions/business.sales")
+            && payload.pointer("/extensions/business.sales").is_none(),
+        "retired V4 extension cannot be forwarded"
+    );
     serde_json::to_vec(&json!({
         "schema_version": 1,
         "delivery_id": job.delivery_id,
@@ -390,8 +397,8 @@ mod tests {
 
     #[tokio::test]
     async fn signed_envelope_delivery_and_redirect_and_retry_classification() {
-        let secret =
-            OutboundSecret::from_bytes(b"n8n-downstream-hmac-secret-9999".to_vec()).unwrap();
+        const TEST_KEY: &[u8] = &[b'a'; 32];
+        let secret = OutboundSecret::from_bytes(TEST_KEY.to_vec()).unwrap();
         let captured: Arc<Mutex<Vec<(HeaderMap, Bytes)>>> = Arc::new(Mutex::new(Vec::new()));
         let attempts = Arc::new(AtomicUsize::new(0));
         let app = Router::new()
@@ -400,10 +407,27 @@ mod tests {
                 post({
                     let captured = captured.clone();
                     move |headers: HeaderMap, body: Bytes| async move {
+                        let mut mac = HmacSha256::new_from_slice(TEST_KEY).unwrap();
+                        mac.update(headers["x-aurora-timestamp"].as_bytes());
+                        mac.update(b".");
+                        mac.update(&body);
+                        let signature = headers["x-aurora-signature"].to_str().unwrap();
+                        let tag = hex::decode(signature.strip_prefix("sha256=").unwrap()).unwrap();
+                        if mac.verify_slice(&tag).is_err() {
+                            return axum::http::StatusCode::UNAUTHORIZED;
+                        }
                         captured.lock().await.push((headers, body));
                         axum::http::StatusCode::OK
                     }
                 }),
+            )
+            .route(
+                "/timeout",
+                post(|| async { std::future::pending::<axum::http::StatusCode>().await }),
+            )
+            .route(
+                "/empty",
+                post(|| async { axum::http::StatusCode::NO_CONTENT }),
             )
             .route(
                 "/flaky",
@@ -424,10 +448,6 @@ mod tests {
                         [("location", "https://example.com/")],
                     )
                 }),
-            )
-            .route(
-                "/unauthorized",
-                post(|| async { axum::http::StatusCode::UNAUTHORIZED }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -493,6 +513,26 @@ mod tests {
         );
         assert_eq!(parsed["payload"]["duration_seconds"], 12);
 
+        drop(received);
+        let bounded = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let stalled = Url::parse(&format!("http://{addr}/timeout")).unwrap();
+        assert_eq!(
+            send_signed(&bounded, &stalled, &job, &secret, 1700000011).await,
+            OutboundOutcome::Retryable {
+                status: None,
+                error: "timeout".into(),
+            }
+        );
+        let empty = Url::parse(&format!("http://{addr}/empty")).unwrap();
+        assert_eq!(
+            send_signed(&client, &empty, &job, &secret, 1700000012).await,
+            OutboundOutcome::Delivered { status: 204 }
+        );
+
         let flaky1 = send_signed(
             &client,
             &Url::parse(&format!("http://{addr}/flaky")).unwrap(),
@@ -534,11 +574,12 @@ mod tests {
             }
         );
 
+        let wrong_key = OutboundSecret::from_bytes(vec![b'b'; 32]).unwrap();
         let unauth = send_signed(
             &client,
-            &Url::parse(&format!("http://{addr}/unauthorized")).unwrap(),
+            &Url::parse(&job.target_url).unwrap(),
             &job,
-            &secret,
+            &wrong_key,
             1700000014,
         )
         .await;
@@ -550,6 +591,13 @@ mod tests {
             }
         );
 
+        assert_eq!(captured.lock().await.len(), 1);
+        let mut legacy = job;
+        legacy.raw_payload = br#"{"extensions":{"business.sales":{"completed":true}}}"#.to_vec();
+        assert!(build_envelope(&legacy).is_err());
+        legacy.path.push_str("/extensions/business.sales");
+        legacy.raw_payload = br#"{"completed":false}"#.to_vec();
+        assert!(build_envelope(&legacy).is_err());
         server.abort();
     }
 }

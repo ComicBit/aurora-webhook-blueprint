@@ -91,8 +91,7 @@ this same short recording.
   `text` and `completed` flag. Edits use their own requests and revisions.
 - **Recording start:** optional `recorded_at` is the actual capture time. Missing
   time stays missing; it is not replaced with the upload time.
-- **Audio and sales:** separate, explicitly approved company features. Personal
-  delivery includes neither audio nor sales data.
+- **Audio:** requires explicit company approval. Personal delivery excludes audio.
 
 See the [request sequence and field rules](docs/webhook-v4.md) for notes,
 action-item changes, speaker renames, transcript replacement and resumable audio.

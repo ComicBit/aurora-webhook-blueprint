@@ -31,6 +31,27 @@ content. This notice does not claim that authentication or activity metadata
 stays off Aurora's systems.
 
 
+## Profile 4.1 migration
+
+Wire version 4, proof version 2 and envelope version 1 stay unchanged. Profile 4.1
+retires the meeting sales extension, its patch route and its permission. Upgrade
+receivers before switching issuers and senders to five permissions. Stop creating
+legacy work; do not send a clearing patch, renumber pending revisions or edit
+queued bodies. The old permission defaults off. Previously approved installations
+can drain profile 4.0 requests with their original method, path, IDs, revision,
+bytes and digest, valid signature, matching binding and legacy scopes. If a proof
+expires, only a newly authorized proof over those same bytes can work. There is
+no way to distinguish a newly minted legacy event from a delayed first attempt
+by its body alone: restrict issuance during drain, then remove legacy permission
+and reapprove the binding. Do not bypass authorization for retries.
+
+Previously accepted events, snapshots and exports may retain historical data
+until authorized erasure or expiry. Inventory backups and downstream copies
+separately. Legacy events (including mixed creates) stay local; pre-upgrade
+outbox entries containing them fail permanently rather than signing altered
+bytes. Reconcile downstream revision gaps before resuming automation. Ordinary
+notes, action completion, speaker edits and audio keep their existing semantics.
+
 ## See the payload first
 
 Open the **[full conversation with notes](../examples/webhook-v4/conversation.json)**:
@@ -54,13 +75,10 @@ The small request and following examples form an ordered continuation:
 | 4 | `POST /notes/action-items` | [Add stable item1](../examples/webhook-v4/action-add.json) |
 | 5 | `PATCH /notes/action-items/1` | [Mark item1 complete](../examples/webhook-v4/action-toggle.json) |
 | 6 | `DELETE /notes/action-items/1` | [Remove item1](../examples/webhook-v4/action-remove.json) |
-| 7 | `PATCH /extensions/business.sales` | [Explicit sale, Business only](../examples/webhook-v4/sales-update.json) |
-| 8 | `PATCH /extensions/business.sales` | [Clear an answer changed to Unknown/Skip](../examples/webhook-v4/sales-clear.json) |
-| 9 | `PUT /transcript` | [Replace all rows and labels atomically](../examples/webhook-v4/transcript-replacement.json) |
+| 7 | `PUT /transcript` | [Replace all rows and labels atomically](../examples/webhook-v4/transcript-replacement.json) |
 
 These are example requests, not a statement that these operations were executed
-against a live receiver. The sale requires its own permission; it is not part of
-Consumer delivery.
+against a live receiver.
 
 ## Initial recording and exact text
 
@@ -101,7 +119,7 @@ necessarily the largest ID. Missing count means unknown, not zero.
 `notes` may contain `title`, `summary` and `action_items:[{id,text,completed}]`.
 Stable positive integer action IDs belong only to this recording. Removed IDs
 must never be reused. Missing notes are not an empty or failed generated summary.
-No title, summary, outcome or zero amount is fabricated when absent.
+No title or summary is fabricated when absent.
 
 ## Edits, clearing and conflict handling
 
@@ -118,7 +136,6 @@ high-water mark atomically before success.
 | `POST` | `/v4/sessions/{id}/notes/action-items` | `id`, `text`, `completed` |
 | `PATCH` | `/v4/sessions/{id}/notes/action-items/{item_id}` | supplied `text` and/or `completed` |
 | `DELETE` | `/v4/sessions/{id}/notes/action-items/{item_id}` | no additional fields; signed JSON body still required |
-| `PATCH` | `/v4/sessions/{id}/extensions/business.sales` | supplied `completed`, `amount`, `currency` |
 
 Transcript PUT replaces the **whole** transcript. Supplied speaker registry,
 languages and count change with assignments in the same transaction; omission
@@ -126,27 +143,12 @@ leaves those fields unchanged. `transcript:[]` clears rows, not the recording.
 No null transcript/registry/array is accepted.
 
 PATCH omission means unchanged. Ordinary field clearing is limited to notes
-`title`/`summary` and paired sale `amount`/`currency` nulls; the one full-sale removal form is below. Empty text is real text, not
+`title`/`summary` nulls. Empty text is real text, not
 an implicit clear. Action text/completed never accept null. Notes PATCH cannot
 bulk-replace action items; use their stable-ID endpoints.
 Speaker rename may create a supplied label for an already assigned recording-local
 ID with no prior label; an ID absent from both registry and assignments is404.
 
-`business.sales` requires an explicitly supplied boolean answer when first created.
-Optional amount and currency occur together and only when `completed:true`.
-Amount is an unsigned exact decimal string, up to19 integral and9 fractional
-digits, no exponent/leading zeros; currency is three uppercase letters. Native
-can preserve its nonnegative Int64 minor units and0–4 scale without floating-point
-conversion. Changing a priced sale to false requires explicit `amount:null` and
-`currency:null`; omitted scalars are never silently erased. Unknown feature IDs
-are rejected, not stored as unreviewed content.
-
-If a previously answered sale changes to Unknown/Skip, send all three explicit
-nulls: `completed:null,amount:null,currency:null`. This one removal form atomically
-removes `business.sales`; it does not retain a null, negative or zero answer.
-Other `completed:null` forms are invalid. Initial unanswered sales stay omitted.
-Removing the extension still needs sales permission and manifest/outcome scopes,
-and never authorizes deleting a recording.
 
 A successful new metadata request returns201 with
 `{version:4,event_id,session_id,revision,body_sha256,state:"complete"}`.
@@ -286,7 +288,7 @@ UUID; its receiver owner is not relabelled as a named user.
 Company delivery uses pinned Ed25519 DATA proofs issued by Aurora Business Hub,
 with claims `v:2,contract_version:4`, environment-specific
 `typ`/issuer/audience, exact org/receiver/user/session/event, method/path/body hash,
-all six effective `features`, activated `binding_sha256`, scopes, jti and time
+all five effective `features`, activated `binding_sha256`, scopes, jti and time
 claims (maximum 300 seconds). Required `user_email` is the work email verified for
 that authenticated employee and company membership when issuing the proof.
 Neither the app's grant request nor the meeting
@@ -307,8 +309,8 @@ retries, status, chunks and completion never overwrite it. Raw recording bytes,
 their hashes, resource ownership and metadata receipts are unchanged. Keep this
 attribution separate from the current snapshot and original event bytes.
 
-The six permission keys are `recording.transcript`, `recording.audio`, `notes.title`,
-`notes.summary`, `notes.action_items`, `business.sales`. Every supplied/cleared field
+The five permission keys are `recording.transcript`, `recording.audio`, `notes.title`,
+`notes.summary`, `notes.action_items`. Every supplied/cleared field
 requires its own permission; speaker registry/count/languages/rename require transcript.
 Signed permissions must also fit receiver-owner local approval. A grant for an opaque
 hash alone is not blanket meeting-content authorization. Aurora Business Hub
@@ -318,7 +320,7 @@ disclosures, never client flags.
 Native grant requests contain only
 `{protocolVersion:4,receiverId,sessionId,eventId,method,path,bodySha256}`.
 No transcript, notes, audio, client feature list or binding authority enters that
-control plane. Metadata uses manifest scope (sales also outcome); audio uses audio
+control plane. Metadata uses manifest scope; audio uses audio
 scope without a metadata revision. Device proofs still bind the exact grant bytes.
 
 Canonical routes start at `/v4`, without query, encoding aliases, duplicate/trailing
@@ -330,7 +332,7 @@ The same target/content cannot be authorized for a different operation.
 
 V4 receiver intake is disabled unless `webhook_v4` is explicitly present in an
 offline-approved configuration. Consumer example, added to the existing private
-configuration (the six choices are explicit, not inferred):
+configuration (the five choices are explicit, not inferred):
 
 ```json
 {
@@ -341,8 +343,7 @@ configuration (the six choices are explicit, not inferred):
       "recording.audio": false,
       "notes.title": true,
       "notes.summary": true,
-      "notes.action_items": true,
-      "business.sales": false
+      "notes.action_items": true
     },
     "retention_seconds": null,
     "upload_ttl_seconds": 86400,

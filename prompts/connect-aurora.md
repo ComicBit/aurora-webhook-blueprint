@@ -19,7 +19,7 @@ details from the kit. Never invent accounts, owners, dates, integrations or cred
 
 Use current Rust source and V4. Start with destinations: [] and no model calls
 or latent jobs. The example disables old intake, permits transcript/title/summary/
-action items, and disables audio/sales. Every supplied or cleared field needs its
+action items, and disables audio. Every supplied or cleared field needs its
 own permission. Use one authentication mode per inbox with no fallback.
 Review plan, then offline apply --approve; file edits alone are not activation.
 doctor is local preflight, may create a folder root, and never probes network,

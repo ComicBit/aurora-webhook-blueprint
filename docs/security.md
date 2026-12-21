@@ -48,10 +48,10 @@ authenticate a user by decoding an unverified JWT. See the
 
 Every supplied **or cleared** field requires its own permission:
 `recording.transcript`, `recording.audio`, `notes.title`, `notes.summary`,
-`notes.action_items`, `business.sales`. Speaker registry/count/languages/rename
+`notes.action_items`. Speaker registry/count/languages/rename
 require transcript permission. Business permissions must fit both signed grants
-and receiver-owner approval. Audio and sales need their separate entitlement,
-disclosure and opt-in; Consumer supports neither.
+and receiver-owner approval. Audio needs separate entitlement,
+disclosure and opt-in; Consumer excludes audio.
 
 An authenticated empty `POST /v4/check` writes no session, replay record or media
 and creates no destination work. Business CHECK and DATA proofs are distinct

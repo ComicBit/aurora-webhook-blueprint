@@ -3,7 +3,7 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Aurora current webhook API",
-    "version": "4",
+    "version": "4.1",
     "description": "The sole current public webhook structure. Company meeting JSON/transcripts/notes and approved audio travel directly from the app to the customer's receiver; Aurora Business Hub does not receive or store that content. The Hub handles company identity, authorization and request metadata. JSON bodies, headers, receipts and decoded proof shapes reference webhook.schema.json; no alternate public schema versions. Source publication does not deploy, qualify or activate an inbox. Authentication mode is fixed per inbox: Consumer HMAC (independently configured optional bearer) OR Aurora Business Hub pinned Ed25519 proof (internal Operations mode). Security alternatives below describe configuration choices, NEVER verifier fallback or client-selected modes. All routes require exact canonical paths: no query/fragment/percent encoding/duplicate slash/trailing slash/dot components. The signed route begins /v4 after an explicitly configured ingress prefix is stripped once. Do not infer prefixes from forwarded headers. Every request rejects duplicate header fields and any Content-Encoding. Empty operations require absent Content-Type; other requests require their declared media type, case-insensitive with ordinary parameters allowed. All raw bodies are <=1048576 bytes, body timeout 15 seconds. Admission/storage limits, feature permissions and all stateful validation remain authoritative in the receiver. No recording DELETE, payload GET or audio download route exists. All content is synthetic in linked examples."
   },
   "servers": [
@@ -1237,170 +1237,6 @@
         }
       }
     },
-    "/v4/sessions/{session}/extensions/business.sales": {
-      "patch": {
-        "operationId": "patchSale",
-        "summary": "Update or explicitly remove a business sale",
-        "description": "Company delivery only with business.sales permission and receiver opt-in; Consumer rejects this feature. Scalars are omitted to retain, paired nulls clear amount/currency, triple null removes the sale. Resulting retained sale must remain valid; no implicit defaults or clearing.",
-        "security": [
-          {
-            "ConsumerId": [],
-            "ConsumerTimestamp": [],
-            "ConsumerSignature": []
-          },
-          {
-            "ConsumerId": [],
-            "ConsumerTimestamp": [],
-            "ConsumerSignature": [],
-            "ConsumerBearer": []
-          },
-          {
-            "OperationsProof": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/SessionId"
-          },
-          {
-            "$ref": "#/components/parameters/WebhookId"
-          },
-          {
-            "$ref": "#/components/parameters/WebhookTimestamp"
-          },
-          {
-            "$ref": "#/components/parameters/WebhookSignature"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Exact original metadata receipt on retry.",
-            "headers": {
-              "Cache-Control": {
-                "description": "All responses prohibit caching.",
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "X-Content-Type-Options": {
-                "schema": {
-                  "const": "nosniff"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "New metadata event after durable commit.",
-            "headers": {
-              "Cache-Control": {
-                "description": "All responses prohibit caching.",
-                "schema": {
-                  "const": "no-store"
-                }
-              },
-              "X-Content-Type-Options": {
-                "schema": {
-                  "const": "nosniff"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./webhook.schema.json#/$defs/MetadataReceipt"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error400"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "403": {
-            "$ref": "#/components/responses/Error403"
-          },
-          "404": {
-            "$ref": "#/components/responses/Error404"
-          },
-          "408": {
-            "$ref": "#/components/responses/Error408"
-          },
-          "409": {
-            "$ref": "#/components/responses/Error409"
-          },
-          "410": {
-            "$ref": "#/components/responses/Error410"
-          },
-          "413": {
-            "$ref": "#/components/responses/Error413"
-          },
-          "415": {
-            "$ref": "#/components/responses/Error415"
-          },
-          "422": {
-            "$ref": "#/components/responses/Error422"
-          },
-          "429": {
-            "$ref": "#/components/responses/Error429"
-          },
-          "503": {
-            "$ref": "#/components/responses/Error503"
-          },
-          "507": {
-            "$ref": "#/components/responses/Error507"
-          }
-        },
-        "x-aurora-empty-body": false,
-        "x-aurora-auth-modes": {
-          "consumer": {
-            "requiredHeaders": [
-              "webhook-id",
-              "webhook-timestamp",
-              "webhook-signature"
-            ],
-            "optionalConfiguredBearer": true
-          },
-          "operations": {
-            "requiredHeaders": [
-              "Authorization"
-            ],
-            "claims": {
-              "$ref": "./webhook.schema.json#/$defs/OperationsDataClaims"
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "./webhook.schema.json#/$defs/SalesPatch"
-              },
-              "examples": {
-                "update": {
-                  "summary": "Completed sale with decimal amount",
-                  "externalValue": "../examples/webhook-v4/sales-update.json"
-                },
-                "clear": {
-                  "summary": "Remove an answered sale using all three nulls",
-                  "externalValue": "../examples/webhook-v4/sales-clear.json"
-                }
-              }
-            }
-          },
-          "description": "Raw UTF-8 JSON object, <=1 MiB. Signature and digest cover the exact transmitted bytes, not a reconstructed object."
-        }
-      }
-    },
     "/v4/sessions/{session}/audio": {
       "post": {
         "operationId": "initializeAudio",
@@ -2372,9 +2208,6 @@
       },
       "ActionRemove": {
         "$ref": "./webhook.schema.json#/$defs/ActionRemove"
-      },
-      "SalesPatch": {
-        "$ref": "./webhook.schema.json#/$defs/SalesPatch"
       },
       "AudioInit": {
         "$ref": "./webhook.schema.json#/$defs/AudioInit"

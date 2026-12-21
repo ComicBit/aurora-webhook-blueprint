@@ -17,8 +17,7 @@
       "recording.audio": false,
       "notes.title": true,
       "notes.summary": true,
-      "notes.action_items": true,
-      "business.sales": false
+      "notes.action_items": true
     },
     "consumer_destinations": false,
     "retention_seconds": null,
